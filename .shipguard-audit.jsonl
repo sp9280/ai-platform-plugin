@@ -1,2 +1,7 @@
 {"time": "2026-12-26T13:12:52", "tool": "run_command", "decision": "deny", "reason": "ShipGuard command policy: deny"}
 {"time": "2026-12-26T13:13:12", "tool": "run_command", "decision": "deny", "reason": "ShipGuard command policy: deny"}
+{"time": "2026-12-26T13:50:16", "tool": "run_command", "decision": "force_ask", "reason": "This touches ShipGuard's own settings."}
+{"time": "2026-12-26T13:57:32", "tool": "run_command", "decision": "deny", "reason": "ShipGuard command policy: deny"}
+{"time": "2026-12-26T13:57:34", "tool": "run_command", "decision": "deny", "reason": "ShipGuard command policy: deny"}
+{"time": "2026-12-26T13:57:53", "tool": "run_command", "decision": "force_ask", "reason": "ShipGuard command policy: force_ask"}
+{"time": "2026-12-26T13:59:55", "tool": "run_command", "decision": "force_ask", "reason": "ShipGuard command policy: force_ask"}
