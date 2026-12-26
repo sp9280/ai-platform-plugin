@@ -114,6 +114,20 @@ const TOOLS = [
       required: ['url', 'slice_id'],
     },
   },
+  {
+    name: 'engine_stats',
+    description: 'Return live search engine telemetry (requests, cache hits, tokens saved, average latency, Gemini API status).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'diagnose_problem',
+    description: 'Query and diagnose a developer problem using live technical search, ShipGuard hints, and optional Gemini API.',
+    inputSchema: {
+      type: 'object',
+      properties: { problem: { type: 'string' } },
+      required: ['problem'],
+    },
+  },
 ];
 
 const registry = new ModelRegistry();
@@ -161,6 +175,10 @@ async function callTool(name, args = {}) {
       return searchEngine.inspect(args.url, args.query);
     case 'open':
       return searchEngine.open(args.url, args.slice_id);
+    case 'engine_stats':
+      return searchEngine.getStats();
+    case 'diagnose_problem':
+      return searchEngine.diagnoseDeveloperProblem(args.problem);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

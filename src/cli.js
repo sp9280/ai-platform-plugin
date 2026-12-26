@@ -100,11 +100,23 @@ async function main() {
     }
     case 'serve': {
       const port = flags.port ? Number(flags.port) : 3847;
-      const server = createSearchServer();
+      const server = createSearchServer({ engine: new AgentSearchEngine({ liveSearch: true }) });
       server.listen(port, '127.0.0.1', () => {
         console.log(`Agent Search Engine listening on http://127.0.0.1:${port}`);
       });
       return;
+    }
+    case 'stats': {
+      const engine = new AgentSearchEngine();
+      console.log(JSON.stringify(engine.getStats(), null, 2));
+      break;
+    }
+    case 'diagnose': {
+      if (!flags.problem) throw new Error('--problem is required');
+      const engine = new AgentSearchEngine({ liveSearch: flags.live === true || flags.live === 'true' });
+      const result = await engine.diagnoseDeveloperProblem(flags.problem);
+      console.log(JSON.stringify(result, null, 2));
+      break;
     }
     case 'mcp': {
       await import('./mcp-server.js');
@@ -122,6 +134,8 @@ Commands:
   find      --query "..." [--role engineering|security|sales|general] [--freshness any|week|month|year]
   inspect   --url URL [--query "..."]
   open      --url URL --slice slice_id
+  diagnose  --problem "..." [--live]
+  stats     Show search engine & Gemini API statistics
   serve     [--port 3847]
   mcp       Start stdio MCP server`);
       break;

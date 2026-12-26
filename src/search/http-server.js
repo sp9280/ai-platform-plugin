@@ -45,6 +45,18 @@ export function createSearchServer(options = {}) {
         return;
       }
 
+      if (method === 'GET' && urlPath === '/stats') {
+        sendJson(res, 200, engine.getStats());
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/diagnose') {
+        const body = await readJsonBody(req);
+        const result = await engine.diagnoseDeveloperProblem(body.problem);
+        sendJson(res, 200, result);
+        return;
+      }
+
       if (method === 'POST' && urlPath === '/find') {
         const body = await readJsonBody(req);
         const result = await engine.find(body.query, body.role, body.freshness, {

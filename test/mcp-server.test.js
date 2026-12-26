@@ -81,7 +81,7 @@ test('MCP server handles initialize, tools/list, and tools/call', async () => {
 
   assert.equal(responses.length, 5);
   assert.equal(responses[0].result.serverInfo.name, 'ai-platform');
-  assert.equal(responses[1].result.tools.length, 8);
+  assert.equal(responses[1].result.tools.length, 10);
 
   const routed = JSON.parse(responses[2].result.content[0].text);
   assert.equal(routed.selected.id, 'gpt-4.1-mini');

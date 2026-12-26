@@ -2,6 +2,19 @@
 
 A zero-dependency, local-first **AI Platform toolkit** packaged as a proper **Agent Plugins 1.1.0 / Google Antigravity plugin** with a working stdio **MCP server**.
 
+## What Our Project Is Based On & How It Differs
+
+This project combines **three integrated layers** so AI coding agents work faster, spend fewer tokens, and stay safe:
+
+1. **Token-Budgeted Agent Search Engine (`src/search/`)**:
+   - Implements the `agent-search/1` HTTP contract (`POST /find`, `POST /inspect`, `POST /open`, `GET /health`, `GET /stats`, `POST /diagnose`).
+   - Instead of dumping full 500KB+ HTML pages into an LLM context, it slices pages into structured sections and Markdown tables, strips hidden prompt injections and boilerplate, and ranks slices with **IDF + phrase-match scoring**—typically saving **75%+ context tokens**.
+   - Routes queries across **SEC EDGAR (10-K)**, **Wikipedia FTS**, **Wikisource (legal opinions)**, **IETF RFCs**, **IANA registries**, **Python PEPs**, **PostgreSQL docs**, and **DuckDuckGo**, with optional **Gemini API (`GEMINI_API_KEY`)** developer-problem diagnosis.
+2. **AI Model Router & Cost Estimator (`src/`)**:
+   - Task-aware routing across Gemini and peer models by capability, context window, cost ceiling, and latency priority, plus strict `{{variable}}` prompt templating and live telemetry (`GET /stats`).
+3. **ShipGuard Universal Safety Gate (`.agents/plugins/shipguard/`)**:
+   - Unlike passive prompt-only rules, ShipGuard enforces a **strict-by-default `PreToolUse` hook** across Antigravity, Claude Code, Cursor, and generic agents, pairs it with **entropy + pattern secret detection**, **git pre-commit & history scanning**, and **10 MCP tools** + a standalone CLI.
+
 ## What's Included
 
 - **Core AI Platform (`src/`)**

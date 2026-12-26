@@ -129,6 +129,20 @@ test('HTTP server exposes /health, /find, /inspect, and /open', async () => {
     }).then((r) => r.json());
     assert.match(openRes.content, /\| Pro \| \$49 \|/);
     assert.equal(openRes.kind, 'table');
+
+    const stats = await fetch(`${base}/stats`).then((r) => r.json());
+    assert.equal(stats.finds, 1);
+    assert.equal(stats.inspects, 1);
+    assert.equal(stats.opens, 1);
+    assert.ok(stats.tokensSaved > 0);
+
+    const diag = await fetch(`${base}/diagnose`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ problem: 'secret key leaked in .env and token limit exceeded' }),
+    }).then((r) => r.json());
+    assert.ok(diag.localHints.length >= 2);
+    assert.ok(Array.isArray(diag.references));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

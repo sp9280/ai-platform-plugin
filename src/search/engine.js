@@ -600,6 +600,89 @@ export class AgentSearchEngine {
     this.inflightFinds = new Map();
     this.inflightPages = new Map();
     this.authCookies = new Map();
+    this.stats = {
+      finds: 0,
+      inspects: 0,
+      opens: 0,
+      cacheHits: 0,
+      cacheMisses: 0,
+      tokensSaved: 0,
+      totalLatencyMs: 0,
+      requests: 0,
+      geminiCalls: 0,
+      errors: 0,
+    };
+  }
+
+  getStats() {
+    const avgLatencyMs = this.stats.requests > 0
+      ? Number((this.stats.totalLatencyMs / this.stats.requests).toFixed(2))
+      : 0;
+    return {
+      ...this.stats,
+      avgLatencyMs,
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      cachedPages: this.cache.size,
+      cachedFinds: this.findCache.size,
+    };
+  }
+
+  async askGemini(prompt) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return { configured: false, model: 'gemini-2.5-flash', answer: null };
+    }
+    this.stats.geminiCalls += 1;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await this.fetcher(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: String(prompt) }] }] }),
+      signal: AbortSignal.timeout(this.fetchTimeoutMs),
+    });
+    if (!res.ok) {
+      this.stats.errors += 1;
+      throw new Error(`Gemini API HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const answer = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    return { configured: true, model: 'gemini-2.5-flash', answer };
+  }
+
+  async diagnoseDeveloperProblem(problem) {
+    if (!problem || typeof problem !== 'string') {
+      throw new Error('problem must be a non-empty string');
+    }
+    const hints = [];
+    if (/secret|key|token|\.env|credential/i.test(problem)) {
+      hints.push('Move secrets to .env (gitignored) and scan with `python .agents/plugins/shipguard/scripts/shipguard.py scan .` and `history.py .`.');
+    }
+    if (/token|context|large|bloated|limit/i.test(problem)) {
+      hints.push('Use `/find` -> `/inspect` -> `/open` instead of loading full HTML; inspect returns top 30 slices and saves 75%+ tokens.');
+    }
+    if (/hook|deny|force_ask|blocked|permission/i.test(problem)) {
+      hints.push('Check `.shipguard-audit.jsonl` or run `python .agents/plugins/shipguard/scripts/doctor.py` to see why a call was gated.');
+    }
+    if (/rate|429|timeout|search|empty/i.test(problem)) {
+      hints.push('Engine caches repeated queries (`findCache`) and pages (`cache`) and routes RFC/IANA/PEP/SEC/Wikipedia queries automatically.');
+    }
+    const found = await this.find(problem, 'engineering', null);
+    let gemini = null;
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const g = await this.askGemini(`Concisely diagnose this developer problem and suggest 2 concrete fixes:\n${problem}`);
+        gemini = g.answer;
+      } catch {
+        gemini = null;
+      }
+    }
+    return {
+      problem,
+      localHints: hints,
+      references: found.results.slice(0, 3),
+      geminiDiagnosis: gemini,
+      stats: this.getStats(),
+    };
   }
 
   async _resolveCookie(account) {
@@ -758,7 +841,11 @@ export class AgentSearchEngine {
    * Returns ranked links matching agent-search/1.
    */
   async find(query, role = 'general', freshness = null, options = {}) {
+    const t0 = performance.now();
+    this.stats.finds += 1;
+    this.stats.requests += 1;
     if (!query || typeof query !== 'string') {
+      this.stats.errors += 1;
       throw new Error('query must be a non-empty string');
     }
 
@@ -828,6 +915,7 @@ export class AgentSearchEngine {
     if (this.liveSearch && !this.searchProvider && !sourceUrl) {
       this.findCache.set(cacheKey, result);
     }
+    this.stats.totalLatencyMs += performance.now() - t0;
     return result;
   }
 
@@ -866,8 +954,10 @@ export class AgentSearchEngine {
   async _getParsed(url, account = null) {
     const cacheKey = account?.cookie ? `${url}::auth` : url;
     if (this.cache.has(cacheKey)) {
+      this.stats.cacheHits += 1;
       return this.cache.get(cacheKey);
     }
+    this.stats.cacheMisses += 1;
     if (this.inflightPages.has(cacheKey)) {
       return this.inflightPages.get(cacheKey);
     }
@@ -897,7 +987,11 @@ export class AgentSearchEngine {
    * Returns an outline of the page and any warnings, WITHOUT the full page body.
    */
   async inspect(url, query = '', options = {}) {
+    const t0 = performance.now();
+    this.stats.inspects += 1;
+    this.stats.requests += 1;
     if (!url || typeof url !== 'string') {
+      this.stats.errors += 1;
       throw new Error('url must be a non-empty string');
     }
 
@@ -968,6 +1062,7 @@ export class AgentSearchEngine {
       trimmedOutline.pop();
     }
 
+    this.stats.totalLatencyMs += performance.now() - t0;
     return {
       outline: trimmedOutline,
       warnings: parsed.warnings,
@@ -979,18 +1074,27 @@ export class AgentSearchEngine {
    * Returns only the requested section, table, or chart.
    */
   async open(url, sliceId, options = {}) {
+    const t0 = performance.now();
+    this.stats.opens += 1;
+    this.stats.requests += 1;
     if (!url || typeof url !== 'string') {
+      this.stats.errors += 1;
       throw new Error('url must be a non-empty string');
     }
     if (!sliceId || typeof sliceId !== 'string') {
+      this.stats.errors += 1;
       throw new Error('slice_id must be a non-empty string');
     }
 
     const parsed = await this._getParsed(url, options?.account);
     const slice = parsed.slices.find((s) => s.slice_id === sliceId);
     if (!slice) {
+      this.stats.errors += 1;
       throw new Error(`Slice '${sliceId}' not found for URL: ${url}`);
     }
+
+    this.stats.tokensSaved += Math.max(0, (parsed.full_page_tokens ?? 0) - (slice.tokens ?? 0));
+    this.stats.totalLatencyMs += performance.now() - t0;
 
     let content = slice.content;
     if (Buffer.byteLength(content) > 220000) {
