@@ -267,15 +267,17 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
 
 export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
   const yearMatch = query.match(/\b(20\d{2})\b/);
-  const companyWords = query
-    .replace(/\b(10-K|FY\d{4}|Form|Consolidated|Statements|Financial|Position|Balance|Sheets|Annual|Report|Property|Plant|Equipment|Net|Total|Current|Assets|Goodwill|Deferred|Tax|Taxes|Carrying|Amount|Millions|Dollars|What|Was|Were|The|In|As|Of|On|At|Per|From|Use|Not|And|Answer|Line|Side|Note|Inc|Corp|Corporation|Company)\b/gi, ' ')
+  let normQ = query
+    .replace(/\bIBM\b/gi, 'International Business Machines')
+    .replace(/\b(10-K|FY\d{4}|Form|Consolidated|Statements|Financial|Position|Balance|Sheets|Annual|Report|Property|Plant|Equipment|Net|Total|Current|Assets|Goodwill|Deferred|Tax|Taxes|Carrying|Amount|Millions|Dollars|What|Was|Were|The|In|As|Of|On|At|Per|From|Use|Not|And|Answer|Line|Side|Note|Inc|Corp|Corporation|Company)\b/gi, ' ');
+  const companyWords = normQ
     .replace(/['’]s\b/gi, '')
     .replace(/[^\w\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .split(' ')
     .filter((w) => w.length >= 2 && !/^20\d{2}$/.test(w))
-    .slice(0, 2);
+    .slice(0, 3);
   const edgarQ = companyWords.join(' ') || query;
   const dateParams = yearMatch
     ? `&dateRange=custom&startdt=${yearMatch[1]}-01-01&enddt=${Number(yearMatch[1]) + 1}-06-30`
@@ -539,6 +541,9 @@ export class AgentSearchEngine {
     if (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) {
       trust += 20;
     }
+    if (item.source && ['go.dev', 'www.djangoproject.com', 'www.ruby-lang.org', 'sqlite.org', 'github.com'].includes(item.source) && item.why?.includes('Cycle')) {
+      trust += 25;
+    }
     if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust -= 30;
     }
@@ -795,6 +800,29 @@ export class AgentSearchEngine {
     const parsed = await this._getParsed(url, options?.account);
     const queryTerms = tokenize(query);
 
+    // Compute IDF weights across slices so rare target terms (e.g., "goodwill", "japan", "property") dominate
+    const sliceTexts = parsed.slices.map((s) =>
+      `${s.title} ${s.content}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    );
+    const nSlices = Math.max(1, parsed.slices.length);
+    const termWeights = queryTerms.map((term) => {
+      const stem = term.length > 3 && term.endsWith('s') ? term.slice(0, -1) : term;
+      let df = 0;
+      for (const txt of sliceTexts) {
+        if (txt.includes(term) || (stem !== term && txt.includes(stem))) df += 1;
+      }
+      return { term, stem, idf: Math.log(1 + nSlices / (1 + df)) };
+    });
+    const totalWeight = termWeights.reduce((sum, w) => sum + w.idf, 0) || 1;
+    const weightedOverlap = (hay) => {
+      const h = hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      let score = 0;
+      for (const { term, stem, idf } of termWeights) {
+        if (h.includes(term) || (stem !== term && h.includes(stem))) score += idf;
+      }
+      return score / totalWeight;
+    };
+
     const outline = parsed.slices
       .map((s) => {
         const kind = s.kind ?? (s.type === 'table' ? 'table' : s.type === 'chart' ? 'chart' : 'section');
@@ -807,10 +835,11 @@ export class AgentSearchEngine {
             _rel: 0,
           };
         }
-        const titleScore = scoreOverlap(queryTerms, s.title);
-        const bodyScore = scoreOverlap(queryTerms, s.content);
-        const typeBoost = queryTerms.includes(kind) ? 0.15 : 0;
-        const _rel = Number(Math.min(1, titleScore * 0.6 + bodyScore * 0.4 + typeBoost).toFixed(3));
+        const titleScore = weightedOverlap(s.title);
+        const bodyScore = weightedOverlap(s.content);
+        const typeBoost = queryTerms.includes(kind) ? 0.12 : 0;
+        const refPenalty = /^(references|external links|see also|notes|citations)\b/i.test(s.title) ? 0.5 : 1;
+        const _rel = Number((Math.min(1, bodyScore * 0.7 + titleScore * 0.3 + typeBoost) * refPenalty).toFixed(4));
         return {
           slice_id: s.slice_id,
           kind,
