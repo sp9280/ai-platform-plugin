@@ -202,16 +202,25 @@ function tableToMarkdown(tableHtml) {
   }
   if (rows.length === 0) return '';
 
-  const width = Math.max(...rows.map((r) => r.length));
-  const normalize = (r) => {
-    const padded = [...r];
-    while (padded.length < width) padded.push('');
-    return `| ${padded.join(' | ')} |`;
-  };
+  const maxCols = Math.max(...rows.map((r) => r.length));
+  const keepCols = [];
+  for (let c = 0; c < maxCols; c += 1) {
+    if (rows.some((r) => (r[c] ?? '').trim().length > 0)) {
+      keepCols.push(c);
+    }
+  }
+  if (keepCols.length === 0) return '';
+  const compacted = rows
+    .map((r) => keepCols.map((c) => (r[c] ?? '').trim()))
+    .filter((r) => r.some((cell) => cell.length > 0));
+  if (compacted.length === 0) return '';
 
-  const lines = [normalize(rows[0]), `| ${Array(width).fill('---').join(' | ')} |`];
-  for (let i = 1; i < rows.length; i += 1) {
-    lines.push(normalize(rows[i]));
+  const width = keepCols.length;
+  const normalize = (r) => `| ${r.join(' | ')} |`;
+
+  const lines = [normalize(compacted[0]), `| ${Array(width).fill('---').join(' | ')} |`];
+  for (let i = 1; i < compacted.length; i += 1) {
+    lines.push(normalize(compacted[i]));
   }
   return lines.join('\n');
 }
@@ -353,14 +362,15 @@ export function sliceHtml(html, options = {}) {
           .split('\n')
           .map((l) => l.replace(/\|/g, ' ').replace(/-/g, '').replace(/\s+/g, ' ').trim())
           .find((l) => l.length >= 4);
-        const preHint = stripTags(body.slice(Math.max(0, bm.start - 300), bm.start))
+        const preHint = stripTags(body.slice(Math.max(0, bm.start - 600), bm.start))
           .split('\n')
           .map((l) => l.trim())
-          .filter(Boolean)
-          .pop();
+          .filter((l) => l.length >= 4)
+          .slice(-2)
+          .join(' — ');
         const label = captionMatch
           ? stripTags(captionMatch[1])
-          : preHint && preHint.length <= 70
+          : preHint && preHint.length <= 100
             ? `${preHint}${nonEmptyRow ? ' — ' + nonEmptyRow.slice(0, 50) : ''}`
             : nonEmptyRow
               ? nonEmptyRow.slice(0, 70)

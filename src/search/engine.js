@@ -399,6 +399,18 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
         }
       }
     }
+    // Core 2-3 word entity boost for biographical / landmark / census queries
+    const words = shortQ.split(' ').filter((w) => w.length >= 3);
+    if (words.length >= 3 && hits.length < 4) {
+      const coreHits = await fetchWiki(words.slice(0, 3).join(' '));
+      const seen = new Set(hits.map((h) => h.url));
+      for (const ch of coreHits) {
+        if (!seen.has(ch.url)) {
+          seen.add(ch.url);
+          hits.push(ch);
+        }
+      }
+    }
     return hits;
   };
   const ticket = _wikiGate.then(run, run);
