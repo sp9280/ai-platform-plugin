@@ -546,11 +546,24 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
         }
       }
     }
+    // Nobel topic boost: search clean "Nobel <subject>" so laureate / prize pages appear
+    const nobelSub = query.match(/\b(penicillin|radium|radioactive|transistor|peace\s+prize)\b/i);
+    if (/\bNobel\b/i.test(query) && nobelSub) {
+      const nHits = await fetchWiki(`Nobel ${nobelSub[1]}`);
+      const seen = new Set(hits.map((h) => h.url));
+      for (const nh of nHits) {
+        if (!seen.has(nh.url)) {
+          seen.add(nh.url);
+          hits.push(nh);
+        }
+      }
+    }
     // 2-hop entity expansion for biographical / namesake / architect / laureate queries
     const isMultiHop = /\b(biography|birth|born|namesake|astrophysicist|engineer|architect|designer|father|explorer|laureate|co-laureate|co-recipient|discovered|invented|built|founded)\b/i.test(query);
     if (isMultiHop && hits.length > 0) {
       try {
-        const topTitle = hits[0].title;
+        const primaryHit = hits.find((h) => !/^(List of|Timeline of|History of)\b/i.test(h.title)) ?? hits[0];
+        const topTitle = primaryHit.title;
         const extUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(topTitle)}&format=json`;
         const extRes = await fetcher(extUrl, {
           signal: AbortSignal.timeout(timeoutMs),
@@ -1145,7 +1158,7 @@ export class AgentSearchEngine {
           const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query) && /\b(release|series|lts|version|eol)\b/i.test(query) && !/\b(enhancement\s+proposal|pep|syntax|generics|batteries)\b/i.test(query);
           const tasks = [
             intentSearch({ query, role }, this.fetcher, this.fetchTimeoutMs),
-            duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
+            duckDuckGoSearch({ query }, this.fetcher, Math.min(this.fetchTimeoutMs, 2500)),
             wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs),
           ];
           if (isSec) tasks.unshift(secEdgarSearch({ query }, this.fetcher, this.fetchTimeoutMs));
