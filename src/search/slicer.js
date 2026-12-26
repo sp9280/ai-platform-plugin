@@ -276,14 +276,22 @@ export function sliceHtml(html, options = {}) {
   const flushSection = () => {
     const text = currentLines.join('\n\n').trim();
     if (!text) return;
-    slices.push({
-      slice_id: `s-${slices.length + 1}`,
-      kind: 'section',
-      title: currentHeading,
-      content: text,
-      tokens: estimateTokens(text),
-      preview: clip(text, 140),
-    });
+    // Chunk very large sections (> 4000 chars) so inspect/open stay focused and under limits
+    for (let pos = 0, part = 1; pos < text.length; pos += 4000, part += 1) {
+      const chunk = text.slice(pos, pos + 4000);
+      const firstLine = chunk.split(/\n/)[0]?.trim().slice(0, 60);
+      const secTitle = pos === 0 && text.length <= 4000
+        ? currentHeading
+        : `${currentHeading} (part ${part}${firstLine ? ': ' + firstLine : ''})`;
+      slices.push({
+        slice_id: `s-${slices.length + 1}`,
+        kind: 'section',
+        title: secTitle,
+        content: chunk,
+        tokens: estimateTokens(chunk),
+        preview: clip(chunk, 140),
+      });
+    }
     currentLines = [];
   };
 
@@ -305,9 +313,12 @@ export function sliceHtml(html, options = {}) {
       const md = tableToMarkdown(blockHtml);
       if (md) {
         const captionMatch = blockHtml.match(/<caption[^>]*>([\s\S]*?)<\/caption>/i);
+        const firstLine = md.split('\n')[0]?.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         const tableTitle = captionMatch
           ? `${currentHeading} — ${stripTags(captionMatch[1])}`
-          : `${currentHeading} (Table)`;
+          : firstLine
+            ? `${currentHeading} — ${firstLine}`
+            : `${currentHeading} (Table)`;
         slices.push({
           slice_id: `s-${slices.length + 1}`,
           kind: 'table',

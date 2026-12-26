@@ -134,32 +134,45 @@ export async function duckDuckGoSearch({ query }, fetcher = globalThis.fetch, ti
   }
 }
 
+let _wikiGate = Promise.resolve();
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
   const cleanQ = query.replace(/[^\w\s.'-]/g, ' ').replace(/\s+/g, ' ').trim();
   const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&srlimit=8&format=json`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetcher(url, {
-      signal: controller.signal,
-      headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const hits = Array.isArray(data?.query?.search) ? data.query.search : [];
-    return hits.map((h) => ({
-      url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`,
-      title: String(h.title),
-      summary: String(h.snippet ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
-      source: 'en.wikipedia.org',
-      date: h.timestamp ? String(h.timestamp).slice(0, 10) : null,
-      roles: ['general'],
-    }));
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
+  const run = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      let res = await fetcher(url, {
+        signal: controller.signal,
+        headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
+      });
+      if (res.status === 429) {
+        await new Promise((r) => setTimeout(r, 800));
+        res = await fetcher(url, {
+          signal: controller.signal,
+          headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
+        });
+      }
+      if (!res.ok) return [];
+      const data = await res.json();
+      const hits = Array.isArray(data?.query?.search) ? data.query.search : [];
+      return hits.map((h) => ({
+        url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`,
+        title: String(h.title),
+        summary: String(h.snippet ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+        source: 'en.wikipedia.org',
+        date: h.timestamp ? String(h.timestamp).slice(0, 10) : null,
+        roles: ['general'],
+      }));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const ticket = _wikiGate.then(run, run);
+  _wikiGate = ticket.then(() => new Promise((r) => setTimeout(r, 150)), () => {});
+  return ticket;
 }
 
 export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
