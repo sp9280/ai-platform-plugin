@@ -16,6 +16,17 @@ class GuardTests(unittest.TestCase):
         fake = "AKIA" + "A" * 16
         r = decide({"toolCall": {"name": "write_to_file", "args": {"CodeContent": fake}}})
         self.assertEqual(r["decision"], "deny")
+    def test_claude_and_cursor_and_generic_formats(self):
+        cl = decide({"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}})
+        self.assertEqual(cl["decision"], "deny")
+        self.assertEqual(cl["hookSpecificOutput"]["permissionDecision"], "deny")
+
+        cu = decide({"hook_event_name": "beforeShellExecution", "command": "pip install requests"})
+        self.assertEqual(cu["decision"], "force_ask")
+        self.assertEqual(cu["permission"], "force_ask")
+
+        ge = decide({"tool": "shell", "input": {"cmd": "ls -la"}})
+        self.assertEqual(ge["decision"], "ask")
 
 if __name__ == "__main__":
     unittest.main()

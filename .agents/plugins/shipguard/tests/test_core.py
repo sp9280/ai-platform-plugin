@@ -79,6 +79,19 @@ class CoreTests(unittest.TestCase):
             self.assertNotIn("FAIL", out_pass)
             self.assertIn("PASS README present", out_pass)
 
+    def test_project_brief_and_find_symbol(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "pyproject.toml"), "w", encoding="utf-8") as f:
+                f.write("[project]\nname='demo'\n")
+            with open(os.path.join(tmp, "service.py"), "w", encoding="utf-8") as f:
+                f.write("def calculate_score(x):\n    return x + 1\n")
+            brief = core.project_brief(tmp)
+            self.assertIn("pyproject.toml", brief)
+            self.assertIn(".py:1", brief)
+            sym = core.find_symbol(tmp, "calculate_score")
+            self.assertIn("service.py:1 [def] def calculate_score(x):", sym)
+            self.assertIn("No matches", core.find_symbol(tmp, "does_not_exist_xyz"))
+
 
 if __name__ == "__main__":
     unittest.main()

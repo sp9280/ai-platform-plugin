@@ -1,32 +1,82 @@
-"""PreToolUse hook: reads JSON on stdin, prints a decision."""
-import json, sys
-from core import find_secrets, classify, log_event
+"""Universal PreToolUse hook: normalizes payloads from Antigravity, Claude Code, Cursor, and generic/future agents."""
+import argparse
+import json
+import sys
+from core import classify, find_secrets, log_event
+
+SHELL_TOOLS = {"run_command", "bash", "sh", "shell", "execute_command", "run_shell", "terminal", "beforeshellexecution"}
+
 
 def strings(x):
-    if isinstance(x, str): yield x
+    if isinstance(x, str):
+        yield x
     elif isinstance(x, dict):
-        for v in x.values(): yield from strings(v)
+        for v in x.values():
+            yield from strings(v)
     elif isinstance(x, list):
-        for v in x: yield from strings(v)
+        for v in x:
+            yield from strings(v)
 
-def decide(payload):
-    call = payload.get("toolCall", {})
-    text = "\n".join(strings(call.get("args", {})))
+
+def extract_call(payload):
+    """Return (format_name, tool_name, args_obj) from any supported agent hook payload."""
+    if "toolCall" in payload and isinstance(payload["toolCall"], dict):
+        call = payload["toolCall"]
+        return "antigravity", call.get("name", "unknown"), call.get("args", {})
+    if "tool_name" in payload or "tool_input" in payload:
+        return "claude", payload.get("tool_name", "unknown"), payload.get("tool_input", {})
+    if "hook_event_name" in payload and "command" in payload:
+        return "cursor", "run_command", {"command": payload.get("command", "")}
+    if "command" in payload and isinstance(payload["command"], str):
+        return "generic", "run_command", {"command": payload["command"]}
+    name = payload.get("tool") or payload.get("name") or "unknown"
+    args = payload.get("input") or payload.get("arguments") or payload.get("args") or payload
+    return "generic", name, args
+
+
+def format_response(fmt, decision, reason):
+    """Format decision for the detected (or requested) agent protocol."""
+    if fmt == "claude":
+        mapped = "allow" if decision == "ask" else decision
+        return {
+            "decision": decision,
+            "reason": reason,
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": mapped,
+                "permissionDecisionReason": reason,
+            },
+        }
+    if fmt == "cursor":
+        mapped = "allow" if decision == "ask" else decision
+        return {"decision": decision, "permission": mapped, "user_message": reason, "reason": reason}
+    return {"decision": decision, "reason": reason}
+
+
+def decide(payload, fmt=None):
+    detected_fmt, tool_name, args = extract_call(payload)
+    out_fmt = fmt if fmt and fmt != "auto" else detected_fmt
+    text = "\n".join(strings(args))
     hits = find_secrets(text)
     if hits:
-        return {"decision": "deny", "reason": "Possible secret: " + ", ".join(hits) + ". Use an environment variable."}
-    if call.get("name") == "run_command":
+        reason = "Possible secret: " + ", ".join(hits) + ". Use an environment variable."
+        return format_response(out_fmt, "deny", reason)
+    if str(tool_name).lower() in SHELL_TOOLS:
         d = classify(text)
-        return {"decision": d, "reason": "ShipGuard command policy: " + d}
-    return {"decision": "ask", "reason": "No secret found."}
+        return format_response(out_fmt, d, "ShipGuard command policy: " + d)
+    return format_response(out_fmt, "ask", "No secret found.")
+
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--format", default="auto", choices=["auto", "antigravity", "claude", "cursor", "generic"])
+    known, _ = parser.parse_known_args()
     try:
         payload = json.load(sys.stdin)
-        result = decide(payload)
+        result = decide(payload, fmt=known.format)
         if result["decision"] in ("deny", "force_ask"):
-            tool_name = payload.get("toolCall", {}).get("name", "unknown")
+            _, tool_name, _ = extract_call(payload)
             log_event(tool_name, result["decision"], result["reason"])
         print(json.dumps(result))
     except Exception as e:  # always answer, a missing decision blocks the agent
-        print(json.dumps({"decision": "force_ask", "reason": f"ShipGuard error: {e}"}))
+        print(json.dumps(format_response(known.format if known.format != "auto" else "antigravity", "force_ask", f"ShipGuard error: {e}")))

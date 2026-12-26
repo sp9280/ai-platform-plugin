@@ -1,12 +1,14 @@
 # MCP API
 All tools take `{"path": "<absolute project root>"}` and return text.
 
-| Tool | Returns |
-|---|---|
-| repo_tree | Relative file paths |
-| import_graph | Mermaid `graph LR` |
-| secret_scan | `file:line kind`, never the value |
-| ship_check | PASS/FAIL lines |
-| audit_log | Recent `deny` and `force_ask` hook events |
+| Tool | Args | Returns |
+|---|---|---|
+| project_brief | `path` | Stack, manifests, test files, counts |
+| repo_tree | `path` | Relative file paths |
+| import_graph | `path` | Mermaid `graph LR` |
+| find_symbol | `path`, `query` | Symbol definitions / code matches |
+| secret_scan | `path` | `file:line kind`, never the value |
+| ship_check | `path` | PASS/FAIL lines |
+| audit_log | `path` | Recent `deny` and `force_ask` hook events |
 
 Unknown tool or bad path returns `isError: true`.

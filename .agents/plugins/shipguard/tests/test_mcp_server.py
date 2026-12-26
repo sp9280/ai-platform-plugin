@@ -8,6 +8,7 @@ import unittest
 SCRIPTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 GUARD_PY = os.path.join(SCRIPTS_DIR, "guard.py")
 MCP_PY = os.path.join(SCRIPTS_DIR, "mcp_server.py")
+CLI_PY = os.path.join(SCRIPTS_DIR, "shipguard.py")
 
 
 class SubprocessTests(unittest.TestCase):
@@ -58,7 +59,10 @@ class SubprocessTests(unittest.TestCase):
             self.assertEqual(responses[1]["result"]["serverInfo"]["name"], "shipguard")
             self.assertEqual(responses[2]["result"], {})
             tool_names = {t["name"] for t in responses[3]["result"]["tools"]}
-            self.assertEqual(tool_names, {"repo_tree", "import_graph", "secret_scan", "ship_check", "audit_log"})
+            self.assertEqual(
+                tool_names,
+                {"project_brief", "repo_tree", "import_graph", "find_symbol", "secret_scan", "ship_check", "audit_log"},
+            )
             self.assertIn("README.md", responses[4]["result"]["content"][0]["text"])
             self.assertIn("PASS README present", responses[5]["result"]["content"][0]["text"])
             self.assertTrue(responses[6]["result"]["isError"])
@@ -105,6 +109,23 @@ class SubprocessTests(unittest.TestCase):
             self.assertIn("[deny] write_to_file", text)
             self.assertIn("[force_ask] run_command", text)
             self.assertNotIn(fake_secret, text)
+
+    def test_universal_cli_and_adapters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as f:
+                f.write("def greet_user():\n    return 'hi'\n")
+            p_brief = subprocess.run([sys.executable, CLI_PY, "brief", tmp], capture_output=True, text=True, timeout=5)
+            self.assertEqual(p_brief.returncode, 0)
+            self.assertIn(".py:1", p_brief.stdout)
+
+            p_search = subprocess.run([sys.executable, CLI_PY, "search", "greet_user", tmp], capture_output=True, text=True, timeout=5)
+            self.assertEqual(p_search.returncode, 0)
+            self.assertIn("app.py:1 [def]", p_search.stdout)
+
+            for agent in ("antigravity", "claude", "cursor", "mcp"):
+                p_ad = subprocess.run([sys.executable, CLI_PY, "adapter", agent], capture_output=True, text=True, timeout=5)
+                self.assertEqual(p_ad.returncode, 0)
+                self.assertIn("mcpServers", json.loads(p_ad.stdout))
 
 
 if __name__ == "__main__":

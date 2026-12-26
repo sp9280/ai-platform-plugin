@@ -6,3 +6,6 @@
 - [x] Add end-to-end subprocess tests for `guard.py` (stdin/stdout, malformed JSON fallback) and `mcp_server.py` (JSON-RPC stdio)
 - [x] Implement audit log for denied and `force_ask` hook decisions (`audit_log.jsonl`, never logging raw secret values) + MCP `audit_log` tool + tests
 - [x] Update `README.md`, `docs/03-SRS.md`, `docs/10-MCP-API.md`, and `HANDOFF.md` to reflect implemented features and verified test counts
+- [x] Make `guard.py` universal (Antigravity, Claude Code, Cursor, generic/future payloads)
+- [x] Add `project_brief` and `find_symbol` productivity tools to `core.py` and `mcp_server.py`
+- [x] Add universal `scripts/shipguard.py` CLI + `adapter` config generator and `docs/21-UNIVERSAL.md`

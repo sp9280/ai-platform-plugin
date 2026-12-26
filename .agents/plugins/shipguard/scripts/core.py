@@ -113,3 +113,68 @@ def read_audit_log(_root=None, limit=50, log_path=None):
         except ValueError:
             continue
     return "\n".join(out) or "No audit events recorded."
+
+KEY_FILES = {
+    "package.json": "Node.js (npm test)",
+    "pyproject.toml": "Python (pytest / unittest)",
+    "requirements.txt": "Python (pip)",
+    "setup.py": "Python (setuptools)",
+    "cargo.toml": "Rust (cargo test)",
+    "go.mod": "Go (go test ./...)",
+    "makefile": "Make",
+    "dockerfile": "Docker",
+    "plugin.json": "Agent Plugin",
+    "agents.md": "Universal Agent Instructions",
+    "claude.md": "Claude Code Instructions",
+    "readme.md": "Documentation",
+}
+
+SYMBOL_RX = re.compile(
+    r"^\s*(?:async\s+)?(?:def|class|function|export\s+(?:async\s+)?(?:function|class|const)|"
+    r"fn|struct|enum|trait|impl|type|interface|func)\s+([A-Za-z_][\w]*)"
+)
+
+def project_brief(root):
+    """Return a concise project overview (languages, manifests, test hints, file count)."""
+    all_files = list(files(root))
+    ext_counts = {}
+    manifests = []
+    tests = []
+    for p in all_files:
+        rel = os.path.relpath(p, root).replace(os.sep, "/")
+        low = rel.lower()
+        base = os.path.basename(low)
+        if base in KEY_FILES and "/" not in rel:
+            manifests.append(f"{rel} ({KEY_FILES[base]})")
+        if "test" in low:
+            tests.append(rel)
+        _, ext = os.path.splitext(base)
+        if ext:
+            ext_counts[ext] = ext_counts.get(ext, 0) + 1
+    top_exts = ", ".join(f"{ext}:{n}" for ext, n in sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8])
+    lines = [
+        f"Root: {os.path.abspath(root)}",
+        f"Files: {len(all_files)} | Top extensions: {top_exts or 'none'}",
+        "Manifests: " + (", ".join(manifests) if manifests else "none detected"),
+        f"Test files ({len(tests)}): " + (", ".join(tests[:10]) if tests else "none detected"),
+    ]
+    return "\n".join(lines)
+
+def find_symbol(root, query, limit=50):
+    """Find symbol definitions (and fallback text matches) across project files."""
+    q = (query or "").strip().lower()
+    if not q:
+        return "Provide a non-empty query."
+    defs, fallback = [], []
+    for p in files(root):
+        rel = os.path.relpath(p, root).replace(os.sep, "/")
+        for i, line in enumerate(read(p).splitlines(), 1):
+            m = SYMBOL_RX.match(line)
+            if m and q in m.group(1).lower():
+                defs.append(f"{rel}:{i} [def] {line.strip()[:120]}")
+                if len(defs) >= limit:
+                    return "\n".join(defs)
+            elif q in line.lower() and len(fallback) < limit:
+                fallback.append(f"{rel}:{i} {line.strip()[:120]}")
+    hits = defs or fallback
+    return "\n".join(hits[:limit]) or f"No matches for '{query}'."

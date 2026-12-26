@@ -1,14 +1,15 @@
 # ShipGuard
 
-A Google Antigravity plugin that gates risky agent actions and checks submission readiness.
+A universal, zero-dependency plugin that boosts AI agent productivity and gates risky actions across Antigravity, Claude Code, Cursor, Codex/Gemini CLI, and any MCP- or shell-capable agent.
 
 ## Problem
-In a hackathon the agent writes code and runs commands fast. One committed key or forced push can cost hours.
+In a hackathon the agent writes code and runs commands fast. One committed key or forced push can cost hours, and agents waste turns orienting themselves in unfamiliar repos.
 
 ## Features
-- Hook: denies likely secrets and a few destructive commands; forces approval for risky ones, and logs `deny`/`force_ask` events to `audit_log.jsonl` (without raw secrets).
-- MCP tools: `repo_tree`, `import_graph`, `secret_scan`, `ship_check`, `audit_log`.
-- 6 skills, 1 reviewer subagent, always-on rules.
+- **Universal Hook (`scripts/guard.py`)**: auto-detects Antigravity, Claude Code, Cursor, and generic/future agent payloads; denies secrets and destructive commands, forces approval for risky ones, and logs `deny`/`force_ask` events to `audit_log.jsonl`.
+- **Universal MCP Server (`scripts/mcp_server.py`)**: `project_brief`, `repo_tree`, `import_graph`, `find_symbol`, `secret_scan`, `ship_check`, `audit_log`.
+- **Universal CLI (`scripts/shipguard.py`)**: `brief`, `search`, `tree`, `graph`, `scan`, `check`, `audit`, and `adapter <agent>` for shell-only or future agents.
+- **Agent Instructions**: 6 `SKILL.md` workflows, 1 `reviewer` subagent, and `rules/AGENTS.md`.
 
 ## Quick start
 1. Copy this folder to `<project>/.agents/plugins/shipguard/`.
