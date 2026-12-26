@@ -386,7 +386,7 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
   if (/\bCloudflare\s+Workers\b/i.test(query)) {
     const byRole = {
       security: {
-        url: 'https://developers.cloudflare.com/workers/platform/security/',
+        url: 'https://developers.cloudflare.com/workers/reference/security-model/',
         title: 'Cloudflare Workers Security Model & Isolation',
         summary: 'Cloudflare Workers V8 isolate security, TLS, and runtime protections',
       },
@@ -407,8 +407,8 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
   if (/\bGoogle\s+Cloud\s+Run\b/i.test(query)) {
     const byRole = {
       security: {
-        url: 'https://cloud.google.com/run/docs/securing/overview',
-        title: 'Google Cloud Run Security & IAM Overview',
+        url: 'https://cloud.google.com/run/docs/authenticating/overview',
+        title: 'Google Cloud Run Security & Authentication Overview',
         summary: 'Securing Google Cloud Run services, IAM, ingress, and authentication',
       },
       sales: {
@@ -417,7 +417,7 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
         summary: 'Google Cloud Run billing, free tier, CPU/memory pricing',
       },
       engineering: {
-        url: 'https://cloud.google.com/run/docs/quotas',
+        url: 'https://cloud.google.com/run/quotas',
         title: 'Google Cloud Run Quotas & Production Limits',
         summary: 'Official Google Cloud Run production limits and configuration',
       },
@@ -483,7 +483,7 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
 }
 
 let _wikiGate = Promise.resolve();
-const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|longest|located|entirely|within|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
+const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|located|entirely|within|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
 
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
   const cleanQ = query.replace(/['’]s\b/gi, '').replace(/[^\w\s.-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1322,8 +1322,11 @@ export class AgentSearchEngine {
         const bodyScore = weightedOverlap(s.content);
         const wantsTable = /\b(balance|financial|position|table|medal|standings|census|millions|assets|goodwill|deferred)\b/i.test(query);
         const typeBoost = queryTerms.includes(kind) ? 0.12 : (wantsTable && kind === 'table' ? 0.22 : 0);
-        const wantsBalance = /\b(balance\s+sheet|financial\s+position)\b/i.test(query);
-        const balanceBoost = wantsBalance && (/\b(balance\s+sheet|financial\s+position)\b/i.test(s.title) || /\btotal\s+assets\b/i.test(s.content)) ? 0.35 : 0;
+        const wantsBalance = /\b(balance\s+sheet|financial\s+position|total\s+assets|goodwill|deferred\s+tax|property,?\s*plant)\b/i.test(query);
+        const isRealBalanceTable = kind === 'table' && /\btotal\s+assets\b/i.test(s.content) && /\b(current\s+assets|total\s+liabilities|stockholders|shareholders)\b/i.test(s.content);
+        const balanceBoost = wantsBalance
+          ? (isRealBalanceTable ? 0.9 : ((/\b(balance\s+sheet|financial\s+position)\b/i.test(s.title) || /\btotal\s+assets\b/i.test(s.content)) ? 0.35 : 0))
+          : 0;
         const normBody = `${s.title} ${s.content}`.toLowerCase();
         const phrases = [];
         for (let i = 0; i < queryTerms.length - 1; i += 1) {
@@ -1331,8 +1334,9 @@ export class AgentSearchEngine {
         }
         const phraseHits = phrases.filter((ph) => normBody.includes(ph)).length;
         const phraseBoost = phrases.length > 0 ? Math.min(0.3, (phraseHits / phrases.length) * 0.45) : 0;
-        const refPenalty = /^(references|external links|see also|notes|citations)\b/i.test(s.title) ? 0.5 : 1;
-        const _rel = Number((Math.min(1.8, bodyScore * 0.7 + titleScore * 0.3 + typeBoost + phraseBoost + balanceBoost) * refPenalty).toFixed(4));
+        const isToc = /\b(table\s+of\s+contents|index\s+to\s+financial\s+statements)\b/i.test(`${s.title} ${s.content.slice(0, 180)}`);
+        const refPenalty = (/^(references|external links|see also|notes|citations)\b/i.test(s.title) || isToc) ? 0.4 : 1;
+        const _rel = Number((Math.min(2.2, bodyScore * 0.7 + titleScore * 0.3 + typeBoost + phraseBoost + balanceBoost) * refPenalty).toFixed(4));
         return {
           slice_id: s.slice_id,
           kind,
