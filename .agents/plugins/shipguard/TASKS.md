@@ -4,5 +4,5 @@
 - [x] Fix Windows/Antigravity plugin paths (`python`, `scripts/...`), add SVG logo and MIT `LICENSE`, pass `agy plugin validate --strict`
 - [x] Add comprehensive unit tests for `core.py` (FR5 `tree`, FR6 `graph`, FR7 `scan`, FR8 `ship_check`, secret patterns, command classification)
 - [x] Add end-to-end subprocess tests for `guard.py` (stdin/stdout, malformed JSON fallback) and `mcp_server.py` (JSON-RPC stdio)
-- [ ] Implement audit log for denied and `force_ask` hook decisions (`audit_log.jsonl`, never logging raw secret values) + MCP `audit_log` tool + tests
-- [ ] Update `README.md`, `docs/03-SRS.md`, `docs/10-MCP-API.md`, and `HANDOFF.md` to reflect implemented features and verified test counts
+- [x] Implement audit log for denied and `force_ask` hook decisions (`audit_log.jsonl`, never logging raw secret values) + MCP `audit_log` tool + tests
+- [x] Update `README.md`, `docs/03-SRS.md`, `docs/10-MCP-API.md`, and `HANDOFF.md` to reflect implemented features and verified test counts

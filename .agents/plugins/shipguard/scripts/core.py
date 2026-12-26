@@ -1,5 +1,6 @@
 """Shared logic. Standard library only."""
-import os, re
+from datetime import datetime, timezone
+import json, os, re
 
 SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
 SECRETS = {
@@ -72,3 +73,43 @@ def ship_check(root):
         "No secrets": scan(root) == "No secrets matched.",
     }
     return "\n".join(f"{'PASS' if v else 'FAIL'} {k}" for k, v in checks.items())
+
+def default_audit_path():
+    return os.environ.get("SHIPGUARD_AUDIT_LOG") or os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "audit_log.jsonl")
+    )
+
+def log_event(tool_name, decision, reason, log_path=None):
+    """Append a hook decision event without recording raw secrets or args."""
+    entry = {
+        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "tool": tool_name or "unknown",
+        "decision": decision,
+        "reason": reason,
+    }
+    target = log_path or default_audit_path()
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        with open(target, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+def read_audit_log(_root=None, limit=50, log_path=None):
+    """Return recent audit log entries formatted as text."""
+    target = log_path or default_audit_path()
+    try:
+        with open(target, encoding="utf-8") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return "No audit events recorded."
+    if not lines:
+        return "No audit events recorded."
+    out = []
+    for line in lines[-limit:]:
+        try:
+            e = json.loads(line)
+            out.append(f"{e.get('ts', '?')} [{e.get('decision', '?')}] {e.get('tool', '?')}: {e.get('reason', '')}")
+        except ValueError:
+            continue
+    return "\n".join(out) or "No audit events recorded."

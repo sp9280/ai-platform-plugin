@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .env
 LAST_TEST.log
+audit_log.jsonl
+

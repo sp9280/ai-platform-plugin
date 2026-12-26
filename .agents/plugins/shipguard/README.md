@@ -6,8 +6,8 @@ A Google Antigravity plugin that gates risky agent actions and checks submission
 In a hackathon the agent writes code and runs commands fast. One committed key or forced push can cost hours.
 
 ## Features
-- Hook: denies likely secrets and a few destructive commands; forces approval for risky ones.
-- MCP tools: `repo_tree`, `import_graph`, `secret_scan`, `ship_check`.
+- Hook: denies likely secrets and a few destructive commands; forces approval for risky ones, and logs `deny`/`force_ask` events to `audit_log.jsonl` (without raw secrets).
+- MCP tools: `repo_tree`, `import_graph`, `secret_scan`, `ship_check`, `audit_log`.
 - 6 skills, 1 reviewer subagent, always-on rules.
 
 ## Quick start

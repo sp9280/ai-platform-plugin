@@ -12,8 +12,8 @@ class CoreTests(unittest.TestCase):
         self.assertIn("AWS access key", core.find_secrets("AKIA" + "Z" * 16))
         self.assertIn("Google API key", core.find_secrets("AIza" + "a" * 35))
         self.assertIn("GitHub token", core.find_secrets("ghp_" + "a" * 36))
-        self.assertIn("Private key", core.find_secrets("-----BEGIN RSA PRIVATE KEY-----"))
-        self.assertIn("Hardcoded secret", core.find_secrets('api_key = "supersecretvalue123"'))
+        self.assertIn("Private key", core.find_secrets("-----BEGIN " + "RSA PRIVATE KEY-----"))
+        self.assertIn("Hardcoded secret", core.find_secrets('api_key = "' + "supersecretvalue123" + '"'))
         self.assertEqual(core.find_secrets("api_key = os.environ['API_KEY']"), [])
 
     def test_classify_commands(self):

@@ -5,7 +5,8 @@ import core
 TOOLS = {"repo_tree": (core.tree, "List project files"),
          "import_graph": (core.graph, "Mermaid graph of imports"),
          "secret_scan": (core.scan, "Scan files for secrets"),
-         "ship_check": (core.ship_check, "Submission readiness checklist")}
+         "ship_check": (core.ship_check, "Submission readiness checklist"),
+         "audit_log": (core.read_audit_log, "Show recent denied and force_ask hook events")}
 SCHEMA = {"type": "object", "properties": {"path": {"type": "string", "description": "Absolute project root"}}, "required": ["path"]}
 
 def handle(m):
