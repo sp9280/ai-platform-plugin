@@ -2,82 +2,11 @@
 from datetime import datetime, timezone
 import json, os, re
 
+from detect import find_secrets
+from policy import classify
+
 SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
-SECRETS = {
-    "AWS access key": r"AKIA[0-9A-Z]{16}",
-    "Google API key": r"AIza[0-9A-Za-z_\-]{35}",
-    "GitHub token": r"gh[pousr]_[0-9A-Za-z]{36}",
-    "OpenAI key": r"sk-(?:proj-)?[A-Za-z0-9]{20,}",
-    "Anthropic key": r"sk-ant-[A-Za-z0-9\-_]{20,}",
-    "Slack token": r"xox[baprs]-[0-9A-Za-z\-]{10,}",
-    "Stripe live key": r"(?:sk|rk)_live_[0-9A-Za-z]{20,}",
-    "HuggingFace token": r"hf_[A-Za-z0-9]{20,}",
-    "npm token": r"npm_[A-Za-z0-9]{30,}",
-    "SendGrid key": r"SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",
-    "Discord webhook": r"https://discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]+",
-    "Bearer token": r"(?i)bearer\s+[A-Za-z0-9\-_\.]{24,}",
-    "JWT token": r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}",
-    "Database URL with credentials": r"(?i)(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^:\s/'\"]+:[^@\s/'\"]+@",
-    "Private key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    "Hardcoded secret": r"(?i)(api[_-]?key|secret|password|passwd|token|auth[_-]?token)\s*[:=]\s*['\"][^'\"\s]{12,}['\"]",
-}
-DENY = [
-    r"\brm\s+-[a-zA-Z]*(rf|fr)[a-zA-Z]*\s+(/|~|\*)",
-    r"(?i)(?:\b(?:Remove-Item|ri|del|rmdir)\b.*(?:C:\\|/|\*).*-(?:Recurse|Force)|\b(?:del|rmdir)\s+/[sq]\s+(?:C:\\|\\|\*))",
-    r"\bmkfs\b",
-    r"\bdd\s+.*\bof=/dev/",
-    r"\bchmod\s+-R\s+777\s+/",
-    r"(?i)\bdrop\s+database\b",
-    r"\bgit\s+push\b.*(--force(?!-with-lease)|\s-f\b)",
-    r"\bbase64\b.*(-d|--decode).*\|\s*(?:ba)?sh\b",
-    r"\bpython3?\s+-c\s+.*(?:shutil\.rmtree|os\.system\s*\(\s*['\"]rm\s+-rf)",
-]
-ASK = [
-    r"\brm\s",
-    r"\bgit\s+(push|reset|clean|branch\s+-D)\b",
-    r"\b(npm|pip|pnpm|yarn|uv|cargo)\s+(install|i|add|publish)\b",
-    r"\b(docker|kubectl|terraform)\s+(push|rm|rmi|delete|apply|destroy|system\s+prune)\b",
-    r"(?i)\b(Invoke-Expression|iex|-EncodedCommand)\b",
-    r"\beval\s+",
-    r"\bsudo\b",
-    r"\bcurl\b.*\|\s*(ba)?sh",
-    r"\bdeploy\b",
-]
 SENSITIVE_FILES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519"}
-PLACEHOLDERS = ("example", "changeme", "your_key", "dummy", "placeholder", "xxxx", "test_key")
-
-def _shannon_entropy(s):
-    if not s:
-        return 0.0
-    from math import log2
-    counts = {}
-    for ch in s:
-        counts[ch] = counts.get(ch, 0) + 1
-    n = len(s)
-    return -sum((c / n) * log2(c / n) for c in counts.values())
-
-def find_secrets(text):
-    hits = []
-    for name, rx in SECRETS.items():
-        m = re.search(rx, text)
-        if not m:
-            continue
-        if name == "Hardcoded secret" and any(p in m.group(0).lower() for p in PLACEHOLDERS):
-            continue
-        hits.append(name)
-    # Entropy check for high-randomness quoted values assigned to secret-like names
-    for m in re.finditer(r"(?i)(?:key|secret|token|password|credential)\w*\s*[:=]\s*['\"]([A-Za-z0-9+/=_\-]{16,})['\"]", text):
-        val = m.group(1)
-        if any(p in val.lower() for p in PLACEHOLDERS):
-            continue
-        if _shannon_entropy(val) >= 3.8 and "High-entropy secret" not in hits:
-            hits.append("High-entropy secret")
-    return hits
-
-def classify(cmd):
-    if any(re.search(p, cmd) for p in DENY): return "deny"
-    if any(re.search(p, cmd) for p in ASK): return "force_ask"
-    return "ask"
 
 def files(root):
     for base, dirs, names in os.walk(root):

@@ -1,15 +1,19 @@
 # Handoff
 
 ## What changed
-- Deepened `scripts/core.py` secret detection (OpenAI, Anthropic, Slack, Stripe, JWT, DB URLs with credentials, plus Shannon entropy check for unknown high-entropy tokens while ignoring placeholders).
-- Expanded `DENY` and `ASK` command policies for Windows (`Remove-Item`, `del`, `rmdir`), infra (`docker`, `kubectl`, `terraform`), and PowerShell encoded/iex commands.
-- Added sensitive file target protection in `scripts/guard.py` (`.env*`, `.pem`, `.key`, `id_rsa`, `id_ed25519` -> `force_ask`).
-- Added `code_health` (LOC, largest files, `TODO`/`FIXME`/`HACK`/`XXX` markers) to `core.py`, `mcp_server.py` (8 tools total), and `shipguard.py` (`health`).
-- Enriched `project_brief` (git branch + entrypoints) and `ship_check` (`No unignored .env`).
-- Expanded unit & subprocess tests and updated docs (`README.md`, `10-MCP-API.md`, `12-SECURITY.md`).
+- Completed all 10 blocks of Phase 2 & Phase 3:
+  - `scripts/probe.py` (decision probe)
+  - `scripts/policy.py` + `tests/test_policy.py` (token-based `shlex` command policy)
+  - `scripts/detect.py` + `tests/test_detect.py` (filtered secret detection with placeholder & entropy checks)
+  - `scripts/config.py` + `tests/test_config.py` (`.shipguard.json` rules, self-protection, ignored `.env` handling)
+  - `scripts/audit.py` + `tests/test_audit.py` (`.shipguard-audit.jsonl` summary & recording)
+  - `scripts/precommit.py` + `tests/test_precommit.py` (git staged-blob secret gate)
+  - `scripts/report.py` + `tests/test_report.py` (`SHIPGUARD_REPORT.md` generator)
+  - `scripts/mcp_server.py` + `tests/test_mcp.py` (10 MCP tools including `audit_summary` and `full_report`)
+  - `.github/workflows/shipguard-test.yml` + `scripts/package.py` (cross-platform CI + `dist/shipguard.zip`)
 
 ## What failed
 - Nothing failing.
 
 ## What is next
-- Ready for demo and submission.
+- Ready for release, demo, and submission.

@@ -3,4 +3,6 @@ __pycache__/
 .env
 LAST_TEST.log
 audit_log.jsonl
-
+.shipguard-audit.jsonl
+SHIPGUARD_REPORT.md
+dist/

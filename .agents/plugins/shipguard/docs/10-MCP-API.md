@@ -11,5 +11,7 @@ All tools take `{"path": "<absolute project root>"}` and return text.
 | secret_scan | `path` | `file:line kind`, never the value |
 | ship_check | `path` | PASS/FAIL lines |
 | audit_log | `path` | Recent `deny` and `force_ask` hook events |
+| audit_summary | `path` | Counts of blocked and gated actions |
+| full_report | `path` | Readiness, scan, audit and graph as Markdown |
 
 Unknown tool or bad path returns `isError: true`.

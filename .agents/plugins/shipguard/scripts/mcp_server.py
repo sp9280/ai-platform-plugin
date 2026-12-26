@@ -1,6 +1,6 @@
 """Minimal universal MCP stdio server (newline-delimited JSON-RPC)."""
 import json, os, sys
-import core
+import audit, core, report
 
 PATH_SCHEMA = {
     "type": "object",
@@ -25,6 +25,8 @@ TOOLS = {
     "secret_scan": (lambda p, _a: core.scan(p), "Scan files for secrets", PATH_SCHEMA),
     "ship_check": (lambda p, _a: core.ship_check(p), "Submission readiness checklist", PATH_SCHEMA),
     "audit_log": (lambda p, _a: core.read_audit_log(p), "Show recent denied and force_ask hook events", PATH_SCHEMA),
+    "audit_summary": (lambda p, _a: audit.summary(p), "Counts of blocked and gated actions", PATH_SCHEMA),
+    "full_report": (lambda p, _a: report.build(p), "Readiness, scan, audit and graph as Markdown", PATH_SCHEMA),
 }
 
 

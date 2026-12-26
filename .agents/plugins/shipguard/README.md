@@ -7,8 +7,9 @@ In a hackathon the agent writes code and runs commands fast. One committed key o
 
 ## Features
 - **Universal Hook (`scripts/guard.py`)**: auto-detects Antigravity, Claude Code, Cursor, and generic/future agent payloads; denies secrets (pattern + entropy) and destructive commands, forces approval for risky commands and sensitive file targets (`.env*`, `.pem`, `.key`), and logs `deny`/`force_ask` events to `audit_log.jsonl`.
-- **Universal MCP Server (`scripts/mcp_server.py`)**: `project_brief`, `repo_tree`, `import_graph`, `find_symbol`, `code_health`, `secret_scan`, `ship_check`, `audit_log`.
+- **Universal MCP Server (`scripts/mcp_server.py`)**: `project_brief`, `repo_tree`, `import_graph`, `find_symbol`, `code_health`, `secret_scan`, `ship_check`, `audit_log`, `audit_summary`, `full_report`.
 - **Universal CLI (`scripts/shipguard.py`)**: `brief`, `search`, `tree`, `graph`, `health`, `scan`, `check`, `audit`, and `adapter <agent>` for shell-only or future agents.
+- **Git Pre-Commit & Reporting**: `scripts/precommit.py` (checks staged blobs), `scripts/report.py` (`SHIPGUARD_REPORT.md`), `scripts/package.py` (`dist/shipguard.zip`), and `scripts/probe.py` (decision probe).
 - **Agent Instructions**: 6 `SKILL.md` workflows, 1 `reviewer` subagent, and `rules/AGENTS.md`.
 
 ## Quick start

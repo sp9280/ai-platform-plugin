@@ -18,7 +18,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("HuggingFace token", core.find_secrets("hf_" + "aB3dE6gH9jK2mN5pQ8sT1vW4"))
         self.assertIn("Bearer token", core.find_secrets("Bearer " + "xYz1234567890AbCdEfGhIjKl"))
         self.assertIn("Database URL with credentials", core.find_secrets("postgres" + "://admin:p4ssw0rd@db.local:5432/app"))
-        self.assertIn("High-entropy secret", core.find_secrets('custom_token = "' + '9xK4mP2q' + 'L8vR5tW1' + 'zN7bY3cF6"'))
+        self.assertIn("Hardcoded secret", core.find_secrets('custom_token = "' + '9xK4mP2q' + 'L8vR5tW1' + 'zN7bY3cF6"'))
         self.assertEqual(core.find_secrets('custom_token = "your_key_placeholder_123"'), [])
         self.assertEqual(core.find_secrets("api_key = os.environ['API_KEY']"), [])
 

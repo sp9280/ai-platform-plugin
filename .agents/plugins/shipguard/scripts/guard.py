@@ -1,10 +1,16 @@
 """Universal PreToolUse hook: normalizes payloads from Antigravity, Claude Code, Cursor, and generic/future agents."""
 import argparse
 import json
+import re
 import sys
-from core import SENSITIVE_FILES, classify, find_secrets, log_event
+
+import audit
+import config
+from core import SENSITIVE_FILES, find_secrets, log_event
+from policy import classify, worst
 
 SHELL_TOOLS = {"run_command", "bash", "sh", "shell", "execute_command", "run_shell", "terminal", "beforeshellexecution"}
+PATH_KEYS = ("TargetFile", "AbsolutePath", "file_path", "path", "target_file", "filename")
 
 
 def strings(x):
@@ -53,30 +59,51 @@ def format_response(fmt, decision, reason):
     return {"decision": decision, "reason": reason}
 
 
-def _sensitive_target(args):
+def _target_path(args):
     if not isinstance(args, dict):
-        return None
-    for k in ("TargetFile", "file_path", "path", "target_file", "filename"):
+        return ""
+    for k in PATH_KEYS:
         val = args.get(k)
         if isinstance(val, str):
-            base = val.replace("\\", "/").split("/")[-1].lower()
-            if base in SENSITIVE_FILES or base.startswith(".env.") or base.endswith((".pem", ".key")):
-                return base
+            return val
+    return ""
+
+
+def _sensitive_target(target):
+    if not target:
+        return None
+    base = target.replace("\\", "/").split("/")[-1].lower()
+    if base in SENSITIVE_FILES or base.startswith(".env.") or base.endswith((".pem", ".key")):
+        return base
     return None
 
 
-def decide(payload, fmt=None):
+def decide(payload, fmt=None, root="."):
     detected_fmt, tool_name, args = extract_call(payload)
     out_fmt = fmt if fmt and fmt != "auto" else detected_fmt
-    text = "\n".join(strings(args))
-    hits = find_secrets(text)
+    values = list(strings(args))
+    target = _target_path(args)
+    is_shell = str(tool_name).lower() in SHELL_TOOLS
+
+    hits = find_secrets("\n".join(values))
     if hits:
-        reason = "Possible secret: " + ", ".join(hits) + ". Use an environment variable."
-        return format_response(out_fmt, "deny", reason)
-    if str(tool_name).lower() in SHELL_TOOLS:
-        d = classify(text)
-        return format_response(out_fmt, d, "ShipGuard command policy: " + d)
-    sens = _sensitive_target(args)
+        is_env = not is_shell and bool(re.search(r"(^|[/\\])\.env$", target))
+        if is_env and config.env_is_ignored(root):
+            return format_response(out_fmt, "force_ask", "Secret going into an ignored .env file. Confirm.")
+        return format_response(out_fmt, "deny", "Possible secret: " + ", ".join(hits) + ". Use an environment variable.")
+
+    where = values if is_shell else [target]
+    if any(config.PROTECTED.search(v) for v in where if v):
+        return format_response(out_fmt, "force_ask", "This touches ShipGuard's own settings.")
+
+    if is_shell:
+        for rule in config.load(root).get("deny_commands", []):
+            if any(rule in v for v in values):
+                return format_response(out_fmt, "deny", f"Blocked by project rule: {rule}")
+        level = worst([classify(v) for v in values])
+        return format_response(out_fmt, level, "ShipGuard command policy: " + level)
+
+    sens = _sensitive_target(target)
     if sens:
         return format_response(out_fmt, "force_ask", f"Sensitive file target ({sens}): confirm before modifying.")
     return format_response(out_fmt, "ask", "No secret found.")
@@ -91,7 +118,11 @@ if __name__ == "__main__":
         result = decide(payload, fmt=known.format)
         if result["decision"] in ("deny", "force_ask"):
             _, tool_name, _ = extract_call(payload)
-            log_event(tool_name, result["decision"], result["reason"])
+            try:
+                audit.record(tool_name, result)
+            except OSError:
+                pass
         print(json.dumps(result))
     except Exception as e:  # always answer, a missing decision blocks the agent
-        print(json.dumps(format_response(known.format if known.format != "auto" else "antigravity", "force_ask", f"ShipGuard error: {e}")))
+        fmt_out = known.format if known.format != "auto" else "antigravity"
+        print(json.dumps(format_response(fmt_out, "force_ask", f"ShipGuard error: {type(e).__name__}")))

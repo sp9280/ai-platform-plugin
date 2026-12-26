@@ -61,7 +61,18 @@ class SubprocessTests(unittest.TestCase):
             tool_names = {t["name"] for t in responses[3]["result"]["tools"]}
             self.assertEqual(
                 tool_names,
-                {"project_brief", "repo_tree", "import_graph", "find_symbol", "code_health", "secret_scan", "ship_check", "audit_log"},
+                {
+                    "project_brief",
+                    "repo_tree",
+                    "import_graph",
+                    "find_symbol",
+                    "code_health",
+                    "secret_scan",
+                    "ship_check",
+                    "audit_log",
+                    "audit_summary",
+                    "full_report",
+                },
             )
             self.assertIn("README.md", responses[4]["result"]["content"][0]["text"])
             self.assertIn("PASS README present", responses[5]["result"]["content"][0]["text"])
