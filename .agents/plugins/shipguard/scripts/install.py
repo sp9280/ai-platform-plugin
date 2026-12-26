@@ -1,5 +1,5 @@
-"""Install into a project: python install.py /path/to/project"""
-import json, os, shutil, subprocess, sys
+"""Install, update, or uninstall ShipGuard: python install.py /path/to/project [--update|--uninstall]"""
+import argparse, json, os, shutil, subprocess, sys
 
 SOURCE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -8,13 +8,15 @@ def quote(s):
     return f'"{s}"'
 
 
-def install(project, source=SOURCE):
+def install(project, source=SOURCE, update=False):
     project = os.path.abspath(project)
     if not os.path.isdir(project):
         raise SystemExit("Project folder not found.")
     dest = os.path.join(project, ".agents", "plugins", "shipguard")
     if os.path.exists(dest):
-        raise SystemExit("Already installed. Remove the folder first to reinstall.")
+        if not update:
+            raise SystemExit("Already installed. Pass --update to refresh or --uninstall to remove.")
+        shutil.rmtree(dest)
     shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git", "__pycache__", "dist", ".env", ".shipguard-*"))
     script = lambda n: os.path.join(dest, "scripts", n)
     hooks_path = os.path.join(dest, "hooks.json")
@@ -25,6 +27,20 @@ def install(project, source=SOURCE):
         json.dump(hooks, f, indent=2)
     with open(os.path.join(dest, "mcp_config.json"), "w", encoding="utf-8") as f:
         json.dump({"mcpServers": {"tools": {"command": sys.executable, "args": [script("mcp_server.py")]}}}, f, indent=2)
+    return dest
+
+
+def uninstall(project):
+    project = os.path.abspath(project)
+    dest = os.path.join(project, ".agents", "plugins", "shipguard")
+    if os.path.exists(dest):
+        shutil.rmtree(dest)
+    hook = os.path.join(project, ".git", "hooks", "pre-commit")
+    if os.path.isfile(hook):
+        with open(hook, encoding="utf-8") as f:
+            txt = f.read()
+        if "shipguard" in txt.lower() and len(txt.splitlines()) <= 3:
+            os.remove(hook)
     return dest
 
 
@@ -44,8 +60,15 @@ def git_hook(project, dest):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python install.py /path/to/project")
-    dest = install(sys.argv[1])
-    print("Installed to", dest)
-    print(git_hook(sys.argv[1], dest))
+    p = argparse.ArgumentParser(description="Install, update, or uninstall ShipGuard")
+    p.add_argument("project")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--update", action="store_true")
+    g.add_argument("--uninstall", action="store_true")
+    args = p.parse_args()
+    if args.uninstall:
+        print("Uninstalled", uninstall(args.project))
+    else:
+        dest = install(args.project, update=args.update)
+        print("Installed to", dest)
+        print(git_hook(args.project, dest))

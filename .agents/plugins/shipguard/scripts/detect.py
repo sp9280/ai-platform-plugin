@@ -5,7 +5,7 @@ KNOWN = {
     "AWS access key": r"AKIA[0-9A-Z]{16}",
     "Google API key": r"AIza[0-9A-Za-z_\-]{35}",
     "GitHub token": r"(gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{60,})",
-    "OpenAI key": r"sk-(?:proj-)?[A-Za-z0-9]{20,}",
+    "OpenAI key": r"sk-(?:proj-)?[A-Za-z0-9\-_]{20,}",
     "Anthropic key": r"sk-ant-[A-Za-z0-9\-_]{20,}",
     "Slack token": r"xox[baprs]-[0-9A-Za-z\-]{10,}",
     "Stripe live key": r"(?:sk|rk)_live_[0-9A-Za-z]{20,}",
@@ -19,7 +19,7 @@ KNOWN = {
     "Database URL with credentials": r"(?i)(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s:/]+:[^\s@$<{]{6,}@",
 }
 QUOTED = r"""(?i)(?:api[_-]?key|secret|password|passwd|token|credential|auth[_-]?token)["']?\s*[:=]\s*["']([^"'\s]{12,})["']"""
-ENVLINE = r"(?m)^[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD)[A-Z0-9_]*=([^\s\"'$<{()]{16,})\s*$"
+ENVLINE = r"(?im)^[a-z0-9_]*(?:key|secret|token|password)[a-z0-9_]*=([^\s\"'$<{()]{16,})\s*$"
 FAKE = re.compile(r"(?i)changeme|example|your[_-]|dummy|placeholder|xxxx|\$\{|<")
 
 

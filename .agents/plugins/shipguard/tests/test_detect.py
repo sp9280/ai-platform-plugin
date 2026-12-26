@@ -9,6 +9,8 @@ class DetectTests(unittest.TestCase):
     def test_real_looking_values(self):
         self.assertTrue(find_secrets('password = "' + RANDOM + '"'))
         self.assertTrue(find_secrets("API_KEY=" + RANDOM))
+        self.assertTrue(find_secrets("api_key=" + RANDOM))
+        self.assertIn("OpenAI key", find_secrets("sk-" + "aB3dE6gH9jK2mN5pQ8sT1vW4"))
 
     def test_placeholders_pass(self):
         for text in (

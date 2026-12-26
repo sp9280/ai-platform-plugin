@@ -46,8 +46,8 @@ def handle(m):
         name = p.get("name")
         args = p.get("arguments") or {}
         path = args.get("path", "")
-        if name not in TOOLS or not os.path.isdir(path):
-            return {"content": [{"type": "text", "text": "Unknown tool or bad path"}], "isError": True}
+        if name not in TOOLS or not core.safe_root(path):
+            return {"content": [{"type": "text", "text": "Unknown tool, bad path, or path outside workspace"}], "isError": True}
         return {"content": [{"type": "text", "text": TOOLS[name][0](path, args)}]}
     raise KeyError(method)
 

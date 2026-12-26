@@ -7,7 +7,7 @@ import sys
 import audit
 import config
 from core import SENSITIVE_FILES, find_secrets
-from policy import classify, worst
+from policy import strict, worst
 from root import find_root
 
 SHELL_TOOLS = {"run_command", "bash", "sh", "shell", "execute_command", "run_shell", "terminal", "beforeshellexecution"}
@@ -98,10 +98,13 @@ def decide(payload, fmt=None, root="."):
         return format_response(out_fmt, "force_ask", "This touches ShipGuard's own settings.")
 
     if is_shell:
-        for rule in config.load(root).get("deny_commands", []):
+        cfg, cfg_err = config.load_checked(root)
+        if cfg_err:
+            return format_response(out_fmt, "force_ask", f"{cfg_err}. Fix .shipguard.json or confirm.")
+        for rule in cfg.get("deny_commands", []):
             if any(rule in v for v in values):
                 return format_response(out_fmt, "deny", f"Blocked by project rule: {rule}")
-        level = worst([classify(v) for v in values])
+        level = worst([strict(v) for v in values])
         return format_response(out_fmt, level, "ShipGuard command policy: " + level)
 
     sens = _sensitive_target(target)

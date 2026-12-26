@@ -98,3 +98,22 @@ def classify(cmd):
     if "$(" in cmd or "`" in cmd:
         result = worst([result, "force_ask"])
     return result
+
+
+SAFE = {"ls", "pwd", "cat", "head", "tail", "wc", "grep"}
+
+
+def strict(cmd):
+    level = classify(cmd)
+    if level != "ask":
+        return level
+    if re.search(r"[<>$`]", cmd):
+        return "force_ask"
+    try:
+        segs = list(segments(cmd))
+    except (ValueError, RecursionError):
+        return "force_ask"
+    if not segs:
+        return "force_ask"
+    ok = all(words and words[0].rsplit("/", 1)[-1] in SAFE for words, _ in segs)
+    return "ask" if ok else "force_ask"

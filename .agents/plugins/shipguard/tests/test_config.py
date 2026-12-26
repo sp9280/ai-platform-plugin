@@ -35,6 +35,11 @@ class ConfigTests(unittest.TestCase):
         self.write(".gitignore", ".env\n")
         self.assertEqual(decide(payload, root=self.root)["decision"], "force_ask")
 
+    def test_corrupt_config_forces_approval(self):
+        self.write(".shipguard.json", '{"deny_commands": ["rm",]}')
+        r = decide(call("run_command", CommandLine="ls -la"), root=self.root)
+        self.assertEqual(r["decision"], "force_ask")
+
 
 if __name__ == "__main__":
     unittest.main()

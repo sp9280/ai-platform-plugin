@@ -138,6 +138,15 @@ class SubprocessTests(unittest.TestCase):
                 self.assertEqual(p_ad.returncode, 0)
                 self.assertIn("mcpServers", json.loads(p_ad.stdout))
 
+    def test_mcp_rejects_outside_workspace_path(self):
+        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as outside:
+            env = {**os.environ, "SHIPGUARD_WORKSPACE_ROOT": ws}
+            req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "repo_tree", "arguments": {"path": outside}}}) + "\n"
+            p = subprocess.run([sys.executable, MCP_PY], input=req, capture_output=True, text=True, env=env, timeout=5)
+            self.assertEqual(p.returncode, 0)
+            self.assertTrue(json.loads(p.stdout.splitlines()[0])["result"]["isError"])
+
 
 if __name__ == "__main__":
     unittest.main()

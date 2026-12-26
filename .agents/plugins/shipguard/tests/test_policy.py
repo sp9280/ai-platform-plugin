@@ -1,6 +1,6 @@
 import os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
-from policy import classify
+from policy import classify, strict
 
 
 class PolicyTests(unittest.TestCase):
@@ -37,6 +37,12 @@ class PolicyTests(unittest.TestCase):
 
     def test_normal(self):
         self.check("ask", "ls -la", "echo 'rm -rf /'", "git status")
+
+    def test_strict_gates_unknown_and_bypass_wrappers(self):
+        self.assertEqual(strict("ls -la"), "ask")
+        for c in ("find / -delete", "timeout 5 rm -rf /", "echo / | xargs rm -rf", "if true; then rm -rf /; fi"):
+            with self.subTest(cmd=c):
+                self.assertIn(strict(c), ("force_ask", "deny"))
 
 
 if __name__ == "__main__":

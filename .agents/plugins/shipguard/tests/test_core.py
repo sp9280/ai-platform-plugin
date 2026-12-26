@@ -71,11 +71,11 @@ class CoreTests(unittest.TestCase):
             res = core.scan(tmp)
             self.assertIn("bad.py:1 AWS access key", res)
             self.assertNotIn("AKIA", res)
-            # File > 500 KB is skipped
+            # File > 500 KB is reported as SKIPPED (not silently clean)
             with open(os.path.join(tmp, "huge.txt"), "w", encoding="utf-8") as f:
-                f.write("AKIA" + "C" * 16 + "\n" + ("x" * 500_005))
+                f.write("AKIA" + "C" * 16 + "\n" + ("x" * 600_005))
             res2 = core.scan(tmp)
-            self.assertNotIn("huge.txt", res2)
+            self.assertIn("SKIPPED huge.txt", res2)
 
     def test_ship_check(self):
         with tempfile.TemporaryDirectory() as tmp:

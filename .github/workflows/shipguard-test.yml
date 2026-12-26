@@ -17,4 +17,5 @@ jobs:
         with:
           node-version: "22"
       - run: python -m unittest discover -s .agents/plugins/shipguard/tests -v
+      - run: python .agents/plugins/shipguard/scripts/shipguard.py scan .
       - run: npm test

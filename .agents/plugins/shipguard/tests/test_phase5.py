@@ -1,6 +1,6 @@
 import json, os, subprocess, sys, tempfile, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
-from install import install, git_hook
+from install import install, git_hook, uninstall
 
 
 class InstallTests(unittest.TestCase):
@@ -22,6 +22,15 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("my project", json.load(f)["shipguard-gate"]["PreToolUse"][0]["hooks"][0]["command"])
             with self.assertRaises(SystemExit):
                 install(project)
+            # Update preserves user .shipguard.json and uninstall cleans up
+            cfg = os.path.join(project, ".shipguard.json")
+            with open(cfg, "w", encoding="utf-8") as f:
+                f.write('{"deny_commands": ["foo"]}')
+            install(project, update=True)
+            self.assertTrue(os.path.isfile(cfg))
+            uninstall(project)
+            self.assertFalse(os.path.exists(dest))
+            self.assertTrue(os.path.isfile(cfg))
 
 
 if __name__ == "__main__":

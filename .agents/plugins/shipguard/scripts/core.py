@@ -14,20 +14,50 @@ def files(root):
         for n in sorted(names):
             yield os.path.join(base, n)
 
-def read(path):
+def read_checked(path):
+    """Return (text, skip_reason_or_None)."""
     try:
-        if os.path.getsize(path) > 500_000: return ""
-        with open(path, encoding="utf-8") as f: return f.read()
-    except (OSError, UnicodeDecodeError):
-        return ""
+        if os.path.getsize(path) > 500_000:
+            return "", "too large (>500 KB)"
+        with open(path, encoding="utf-8") as f:
+            return f.read(), None
+    except UnicodeDecodeError:
+        return "", "binary or non-UTF-8"
+    except OSError as e:
+        return "", f"unreadable ({e.strerror or type(e).__name__})"
+
+def read(path):
+    text, _ = read_checked(path)
+    return text
+
+def safe_root(path, allowed_root=None):
+    """Ensure path is an existing directory inside allowed_root (if set or via SHIPGUARD_WORKSPACE_ROOT)."""
+    if not path or not os.path.isdir(path):
+        return False
+    base = allowed_root or os.environ.get("SHIPGUARD_WORKSPACE_ROOT")
+    if not base:
+        return True
+    try:
+        real_p = os.path.realpath(path)
+        real_base = os.path.realpath(base)
+        return os.path.commonpath([real_p, real_base]) == real_base
+    except (OSError, ValueError):
+        return False
 
 def scan(root):
     hits = []
+    skipped = []
     for p in files(root):
-        for i, line in enumerate(read(p).splitlines(), 1):
+        rel = os.path.relpath(p, root).replace(os.sep, "/")
+        text, skip_reason = read_checked(p)
+        if skip_reason:
+            skipped.append(f"SKIPPED {rel} ({skip_reason})")
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
             for kind in find_secrets(line):
-                hits.append(f"{os.path.relpath(p, root)}:{i} {kind}")
-    return "\n".join(hits) or "No secrets matched."
+                hits.append(f"{rel}:{i} {kind}")
+    out = hits + skipped
+    return "\n".join(out) or "No secrets matched."
 
 def tree(root):
     return "\n".join(os.path.relpath(p, root).replace(os.sep, "/") for p in list(files(root))[:400])
@@ -52,12 +82,16 @@ def ship_check(root):
     names = {os.path.relpath(p, root).replace(os.sep, "/").lower() for p in files(root)}
     gitignore_text = read(os.path.join(root, ".gitignore")) if ".gitignore" in names else ""
     env_ok = ".env" not in names or any(line.strip() in (".env", "*.env") for line in gitignore_text.splitlines())
+    scan_out = scan(root)
+    no_secrets = scan_out == "No secrets matched." or not any(
+        not line.startswith("SKIPPED ") for line in scan_out.splitlines()
+    )
     checks = {
         "README present": "readme.md" in names,
         "License present": any(n.startswith("license") for n in names),
         ".gitignore present": ".gitignore" in names,
         "Tests present": any("test" in n for n in names),
-        "No secrets": scan(root) == "No secrets matched.",
+        "No secrets": no_secrets,
         "No unignored .env": env_ok,
     }
     return "\n".join(f"{'PASS' if v else 'FAIL'} {k}" for k, v in checks.items())
