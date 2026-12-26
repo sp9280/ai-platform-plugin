@@ -1,0 +1,12 @@
+{
+  "name": "shipguard",
+  "displayName": "ShipGuard",
+  "description": "Safety gate and ship-readiness checks for agent-built projects: secret blocking, command approval, repo tree and import graph.",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Map this repo",
+    "Run a security scan",
+    "Are we ready to submit?"
+  ]
+}

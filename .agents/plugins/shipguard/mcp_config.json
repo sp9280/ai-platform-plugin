@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "tools": {
+      "command": "python",
+      "args": [
+        "scripts/mcp_server.py"
+      ]
+    }
+  }
+}
