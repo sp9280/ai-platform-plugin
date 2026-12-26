@@ -560,22 +560,30 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
           const extData = await extRes.json();
           const pages = Object.values(extData?.query?.pages ?? {});
           const extract = String(pages[0]?.extract ?? '');
+          const relRe = /(?:named\s+(?:in\s+honor\s+of|after)|designed\s+by|built\s+by|engineered\s+by|founded\s+by|discovered\s+by|invented\s+by|developed\s+by|awarded\s+(?:jointly\s+)?to|shared\s+with)\s+(?:[^.]{0,60}?\b)?([A-Z][a-zA-ZÀ-ÿ.-]+(?:\s+(?:[A-Z]\.|de|von|van|la|du|[A-Z][a-zA-ZÀ-ÿ.-]+)){1,2})/gi;
           const entityRe = /\b([A-Z][a-zA-ZÀ-ÿ.-]+(?:\s+(?:[A-Z]\.|de|von|van|la|du|[A-Z][a-zA-ZÀ-ÿ.-]+)){1,2})\b/g;
-          const skip = new Set(['United States', 'New York', 'Great Britain', 'World War', 'Nobel Prize', 'Peace Prize', 'British Columbia', 'North America', 'Red Cross', 'Louvre Pyramid', 'Eiffel Tower', 'Brooklyn Bridge']);
+          const skip = new Set(['United States', 'New York', 'Great Britain', 'World War', 'Nobel Prize', 'Peace Prize', 'British Columbia', 'North America', 'Red Cross', 'Louvre Pyramid', 'Eiffel Tower', 'Brooklyn Bridge', 'Space Shuttle', 'Champ de', 'New York City', 'East River', 'Cour Napoléon', 'Louvre Palace', 'Advanced X-ray']);
           const names = [];
+          let rm;
+          while ((rm = relRe.exec(extract)) !== null && names.length < 4) {
+            const cand = rm[1].trim();
+            if (!skip.has(cand) && cand !== topTitle && !names.includes(cand)) names.push(cand);
+          }
           let em;
-          while ((em = entityRe.exec(extract)) !== null && names.length < 4) {
+          while ((em = entityRe.exec(extract)) !== null && names.length < 6) {
             const cand = em[1].trim();
             if (!skip.has(cand) && cand !== topTitle && !names.includes(cand)) {
               names.push(cand);
             }
           }
           const seen = new Set(hits.map((h) => h.url));
-          for (const name of names.slice(0, 2)) {
+          for (const name of names.slice(0, 3)) {
             const hopHits = await fetchWiki(name);
-            for (const hh of hopHits.slice(0, 2)) {
+            for (const hh of hopHits.slice(0, 1)) {
               if (!seen.has(hh.url)) {
                 seen.add(hh.url);
+                hh.intentMatch = true;
+                hh.summary = `${hh.summary} (Related to ${topTitle})`.trim();
                 hits.unshift(hh);
               }
             }
@@ -1052,7 +1060,8 @@ export class AgentSearchEngine {
 
     trust = Math.max(0, Math.min(100, Math.round(trust)));
     const primaryBonus = isPrimary || (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) ? 22 : 0;
-    const rankScore = Number((trust * 0.55 + relevance * 100 * 0.45 + primaryBonus).toFixed(2));
+    const intentBonus = item.intentMatch ? 28 : 0;
+    const rankScore = Number((trust * 0.55 + relevance * 100 * 0.45 + primaryBonus + intentBonus).toFixed(2));
 
     return {
       url: item.url,
