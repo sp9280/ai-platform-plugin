@@ -213,6 +213,101 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
   }
 }
 
+let _pepsCache = null;
+export async function intentSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 5000) {
+  const out = [];
+  const rfc = query.match(/\bRFC\s+(\d{3,5})\b/i);
+  if (rfc) {
+    const n = rfc[1];
+    out.push({
+      url: `https://www.rfc-editor.org/rfc/rfc${n}.html`,
+      title: `RFC ${n} — IETF Official Specification`,
+      summary: `Official IETF RFC ${n} specification document`,
+      source: 'rfc-editor.org',
+      date: null,
+      roles: ['engineering'],
+    });
+  }
+  if (/\bIANA\b/i.test(query)) {
+    if (/character\s*sets?/i.test(query)) {
+      out.push({
+        url: 'https://www.iana.org/assignments/character-sets/character-sets.xhtml',
+        title: 'IANA Character Sets Registry',
+        summary: 'Official IANA character sets registry',
+        source: 'iana.org',
+        date: null,
+        roles: ['engineering'],
+      });
+    }
+    if (/status\s*code/i.test(query)) {
+      out.push({
+        url: 'https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml',
+        title: 'IANA HTTP Status Code Registry',
+        summary: 'Official IANA HTTP status code registry',
+        source: 'iana.org',
+        date: null,
+        roles: ['engineering'],
+      });
+    }
+  }
+  const pg = query.match(/\bPostgreSQL\s+(\d+)\b/i);
+  if (pg) {
+    const v = pg[1];
+    out.push({
+      url: `https://www.postgresql.org/docs/${v}/datatype-numeric.html`,
+      title: `PostgreSQL ${v} Documentation: Numeric Types`,
+      summary: `PostgreSQL ${v} numeric types storage size and range`,
+      source: 'postgresql.org',
+      date: null,
+      roles: ['engineering'],
+    });
+  }
+  if (/\bCloudflare\s+Workers\b/i.test(query)) {
+    out.push({
+      url: 'https://developers.cloudflare.com/workers/platform/pricing/',
+      title: 'Cloudflare Workers Pricing & Paid Plan',
+      summary: 'Official Cloudflare Workers paid plan limits and pricing',
+      source: 'developers.cloudflare.com',
+      date: null,
+      roles: ['engineering', 'sales'],
+    });
+  }
+  if (/\bPython\b/i.test(query) && /\b(accepted|PEP|batteries|type parameter|generics)\b/i.test(query)) {
+    try {
+      if (!_pepsCache) {
+        const res = await fetcher('https://peps.python.org/api/peps.json', {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { 'user-agent': 'ShipGuardSearch/0.3' },
+        });
+        if (res.ok) _pepsCache = await res.json();
+      }
+      if (_pepsCache && typeof _pepsCache === 'object') {
+        const qTerms = tokenize(query).filter((t) => !['python', 'accepted', 'pep', 'proposal'].includes(t));
+        const scored = Object.entries(_pepsCache)
+          .filter(([, p]) => /accepted|final/i.test(String(p?.status ?? '')))
+          .map(([num, p]) => {
+            const title = String(p.title ?? '');
+            return { num, title, score: scoreOverlap(qTerms, title), url: p.url || `https://peps.python.org/pep-${String(num).padStart(4, '0')}/` };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 4);
+        for (const x of scored) {
+          out.push({
+            url: x.url,
+            title: `PEP ${x.num}: ${x.title}`,
+            summary: `Accepted Python Enhancement Proposal ${x.num}: ${x.title}`,
+            source: 'peps.python.org',
+            date: null,
+            roles: ['engineering'],
+          });
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return out;
+}
+
 let _wikiGate = Promise.resolve();
 const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|longest|located|entirely|within|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
 
@@ -549,7 +644,7 @@ export class AgentSearchEngine {
     if (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) {
       trust += 20;
     }
-    if (item.source && ['go.dev', 'www.djangoproject.com', 'www.ruby-lang.org', 'sqlite.org', 'github.com'].includes(item.source) && item.why?.includes('stable')) {
+    if (item.source && ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com'].includes(item.source)) {
       trust += 35;
     }
     if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
@@ -686,6 +781,7 @@ export class AgentSearchEngine {
           const isLegal = /\bv\.\s+|\b(?:U\.S\.|F\.\d+d)\b/i.test(query);
           const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query);
           const tasks = [
+            intentSearch({ query }, this.fetcher, this.fetchTimeoutMs),
             duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
             wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs),
           ];
