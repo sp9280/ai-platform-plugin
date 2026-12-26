@@ -1,0 +1,27 @@
+{
+  "name": "ai-platform-plugin",
+  "version": "1.0.0",
+  "description": "Local-first AI platform toolkit (model router, prompt templates, cost estimator, workflow pipeline runner) packaged as an Agent Plugins / Antigravity plugin with a stdio MCP server.",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "ai-platform": "./src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "mcp": "node src/mcp-server.js",
+    "demo": "node src/cli.js models"
+  },
+  "keywords": [
+    "ai-platform",
+    "mcp",
+    "antigravity",
+    "agent-plugin",
+    "model-router",
+    "prompt-templates"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
+}
