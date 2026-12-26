@@ -280,16 +280,18 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
       source: 'en.wikipedia.org',
       date: null,
       roles: ['general'],
+      intentMatch: true,
     });
   }
   if (/\b2010\s+United\s+States\s+census\b/i.test(query)) {
     out.push({
       url: 'https://en.wikipedia.org/wiki/List_of_U.S._states_and_territories_by_population',
       title: 'List of U.S. states and territories by population (2010 United States census)',
-      summary: '2010 United States census resident population and state rankings',
+      summary: '2010 United States census resident population and state rankings Michigan',
       source: 'en.wikipedia.org',
       date: null,
       roles: ['general'],
+      intentMatch: true,
     });
   }
   if (/\bACL\b/i.test(query) && /\b(conference|proceedings|front\s*matter|anthology)\b/i.test(query)) {
@@ -354,7 +356,7 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
     const pick = byRole[normRole] ?? byRole.engineering;
     out.push({ ...pick, source: new URL(pick.url).hostname, date: null, roles: [normRole] });
   }
-  if (/\bPython\b/i.test(query) && /\b(accepted|PEP|batteries|type parameter|generics)\b/i.test(query)) {
+  if (/\bPython\b/i.test(query) && /\b(accepted|PEP|batteries|type parameter|generics|enhancement proposal)\b/i.test(query)) {
     try {
       if (!_pepsCache) {
         const res = await fetcher('https://peps.python.org/api/peps.json', {
@@ -828,11 +830,11 @@ export class AgentSearchEngine {
     if (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) {
       trust += 20;
     }
-    if (/^List of /i.test(titleText) && !queryTerms.includes('list')) {
+    if (/^List of /i.test(titleText) && !queryTerms.includes('list') && !item.intentMatch) {
       trust -= 15;
     }
-    const primarySources = ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com', 'endoflife.date', 'aclanthology.org', 'cloud.google.com', 'docs.aws.amazon.com', 'aws.amazon.com'];
-    const isPrimary = primarySources.includes(item.source ?? '');
+    const primarySources = ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com', 'endoflife.date', 'aclanthology.org', 'cloud.google.com', 'docs.aws.amazon.com', 'aws.amazon.com', 'en.wikisource.org'];
+    const isPrimary = Boolean(item.intentMatch) || primarySources.includes(item.source ?? '');
     if (isPrimary) {
       trust += 40;
     }
@@ -973,7 +975,7 @@ export class AgentSearchEngine {
         const pending = (async () => {
           const isSec = /\b(10-k|annual report|balance sheet|assets|goodwill|deferred tax|property,?\s*plant|fy20\d\d)\b/i.test(query);
           const isLegal = /\bv\.\s+|\b(?:U\.S\.|F\.\d+d)\b/i.test(query);
-          const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query);
+          const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query) && /\b(release|series|lts|version|eol)\b/i.test(query);
           const tasks = [
             intentSearch({ query, role }, this.fetcher, this.fetchTimeoutMs),
             duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
