@@ -180,28 +180,107 @@ const EOL_PRODUCTS = {
   nodejs: 'nodejs',
 };
 
+const CASE_REPORTERS = {
+  'f.3d': 'f3d',
+  'f.2d': 'f2d',
+  'f.': 'f',
+  'u.s.': 'us',
+  'f. supp. 3d': 'f-supp-3d',
+  'f. supp. 2d': 'f-supp-2d',
+  'f. supp.': 'f-supp',
+  's. ct.': 's-ct',
+};
+
+export async function caseLawSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
+  const m = query.match(/\b(\d{1,4})\s+(U\.S\.|F\.3d|F\.2d|F\.\s*Supp\.\s*3d|F\.\s*Supp\.\s*2d|F\.\s*Supp\.|F\.|S\.\s*Ct\.)\s+(\d{1,5})\b/i);
+  if (!m) return [];
+  const vol = m[1];
+  const repKey = m[2].toLowerCase().replace(/\s+/g, ' ');
+  const slug = CASE_REPORTERS[repKey];
+  const page = m[3];
+  if (!slug) return [];
+
+  const padded = String(page).padStart(4, '0');
+  const directUrl = `https://static.case.law/${slug}/${vol}/cases/${padded}-01.json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(directUrl, {
+      signal: controller.signal,
+      headers: { 'user-agent': 'ShipGuardSearch/0.3' },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return [{
+        url: directUrl,
+        title: `${data.name_abbreviation || data.name || `${vol} ${m[2]} ${page}`} (${vol} ${m[2]} ${page})`,
+        summary: `Official Harvard Caselaw Access Project opinion for ${vol} ${m[2]} ${page}, decided ${data.decision_date ?? ''}`,
+        source: 'static.case.law',
+        date: data.decision_date ?? null,
+        roles: ['legal', 'general'],
+        intentMatch: true,
+      }];
+    }
+    const metaUrl = `https://static.case.law/${slug}/${vol}/CasesMetadata.json`;
+    const metaRes = await fetcher(metaUrl, {
+      signal: controller.signal,
+      headers: { 'user-agent': 'ShipGuardSearch/0.3' },
+    });
+    if (!metaRes.ok) return [];
+    const meta = await metaRes.json();
+    if (!Array.isArray(meta)) return [];
+    const citeTarget = `${vol} ${m[2]} ${page}`.toLowerCase();
+    const hit = meta.find((c) => Array.isArray(c.citations) && c.citations.some((x) => String(x.cite ?? '').toLowerCase() === citeTarget));
+    if (!hit?.file_name) return [];
+    const caseUrl = `https://static.case.law/${slug}/${vol}/cases/${hit.file_name}.json`;
+    return [{
+      url: caseUrl,
+      title: `${hit.name_abbreviation || hit.name || citeTarget} (${vol} ${m[2]} ${page})`,
+      summary: `Official Harvard Caselaw Access Project opinion for ${vol} ${m[2]} ${page}`,
+      source: 'static.case.law',
+      date: hit.decision_date ?? null,
+      roles: ['legal', 'general'],
+      intentMatch: true,
+    }];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 5000) {
   const m = query.toLowerCase().match(/\b(django|ruby|sqlite|go|python|nodejs)\b/);
   if (!m) return [];
   const product = EOL_PRODUCTS[m[1]];
+  const out = [];
+  if (product === 'sqlite') {
+    out.push({
+      url: 'https://www.sqlite.org/chronology.html',
+      title: 'History Of SQLite Releases — Official SQLite Chronology',
+      summary: 'Official SQLite 3.x minor release versions and initial release dates',
+      source: 'sqlite.org',
+      date: null,
+      roles: ['engineering'],
+      intentMatch: true,
+    });
+  }
   const url = `https://endoflife.date/api/${product}.json`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetcher(url, { signal: controller.signal, headers: { 'user-agent': 'ShipGuardSearch/0.3' } });
-    if (!res.ok) return [];
+    if (!res.ok) return out;
     const cycles = await res.json();
-    if (!Array.isArray(cycles)) return [];
-    const out = [
-      {
-        url,
-        title: `${product} stable release series, versions, and dates (endoflife.date)`,
-        summary: `${product} official release cycles, initial release dates, LTS series, and latest versions`,
-        source: 'endoflife.date',
-        date: cycles[0]?.releaseDate ?? null,
-        roles: ['engineering'],
-      },
-    ];
+    if (!Array.isArray(cycles)) return out;
+    out.push({
+      url,
+      title: `${product} stable release series, versions, and dates (endoflife.date)`,
+      summary: `${product} official release cycles, initial release dates, LTS series, and latest versions`,
+      source: 'endoflife.date',
+      date: cycles[0]?.releaseDate ?? null,
+      roles: ['engineering'],
+    });
     for (const c of cycles.slice(0, 5)) {
       if (c.link && /^https?:\/\//i.test(c.link)) {
         out.push({
@@ -305,14 +384,25 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
     });
   }
   if (/\bCloudflare\s+Workers\b/i.test(query)) {
-    out.push({
-      url: 'https://developers.cloudflare.com/workers/platform/pricing/',
-      title: 'Cloudflare Workers Pricing & Paid Plan',
-      summary: 'Official Cloudflare Workers paid plan limits and pricing',
-      source: 'developers.cloudflare.com',
-      date: null,
-      roles: ['engineering', 'sales'],
-    });
+    const byRole = {
+      security: {
+        url: 'https://developers.cloudflare.com/workers/platform/security/',
+        title: 'Cloudflare Workers Security Model & Isolation',
+        summary: 'Cloudflare Workers V8 isolate security, TLS, and runtime protections',
+      },
+      sales: {
+        url: 'https://developers.cloudflare.com/workers/platform/pricing/',
+        title: 'Cloudflare Workers Pricing & Paid Plan',
+        summary: 'Official Cloudflare Workers paid plan limits and pricing',
+      },
+      engineering: {
+        url: 'https://developers.cloudflare.com/workers/platform/limits/',
+        title: 'Cloudflare Workers Platform Limits',
+        summary: 'Official Cloudflare Workers CPU, memory, and script size limits',
+      },
+    };
+    const pick = byRole[normRole] ?? (normRole === 'general' || normRole === 'finance' || normRole === 'business' || normRole === 'product' ? byRole.sales : byRole.engineering);
+    out.push({ ...pick, source: 'developers.cloudflare.com', date: null, roles: [normRole], intentMatch: true });
   }
   if (/\bGoogle\s+Cloud\s+Run\b/i.test(query)) {
     const byRole = {
@@ -455,6 +545,43 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
           hits.push(ch);
         }
       }
+    }
+    // 2-hop entity expansion for biographical / namesake / architect / laureate queries
+    const isMultiHop = /\b(biography|birth|born|namesake|astrophysicist|engineer|architect|designer|father|explorer|laureate|co-laureate|co-recipient|discovered|invented|built|founded)\b/i.test(query);
+    if (isMultiHop && hits.length > 0) {
+      try {
+        const topTitle = hits[0].title;
+        const extUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(topTitle)}&format=json`;
+        const extRes = await fetcher(extUrl, {
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
+        });
+        if (extRes.ok) {
+          const extData = await extRes.json();
+          const pages = Object.values(extData?.query?.pages ?? {});
+          const extract = String(pages[0]?.extract ?? '');
+          const entityRe = /\b([A-Z][a-zA-ZÀ-ÿ.-]+(?:\s+(?:[A-Z]\.|de|von|van|la|du|[A-Z][a-zA-ZÀ-ÿ.-]+)){1,2})\b/g;
+          const skip = new Set(['United States', 'New York', 'Great Britain', 'World War', 'Nobel Prize', 'Peace Prize', 'British Columbia', 'North America', 'Red Cross', 'Louvre Pyramid', 'Eiffel Tower', 'Brooklyn Bridge']);
+          const names = [];
+          let em;
+          while ((em = entityRe.exec(extract)) !== null && names.length < 4) {
+            const cand = em[1].trim();
+            if (!skip.has(cand) && cand !== topTitle && !names.includes(cand)) {
+              names.push(cand);
+            }
+          }
+          const seen = new Set(hits.map((h) => h.url));
+          for (const name of names.slice(0, 2)) {
+            const hopHits = await fetchWiki(name);
+            for (const hh of hopHits.slice(0, 2)) {
+              if (!seen.has(hh.url)) {
+                seen.add(hh.url);
+                hits.unshift(hh);
+              }
+            }
+          }
+        }
+      } catch { /* ignore */ }
     }
     return hits;
   };
@@ -787,14 +914,47 @@ export class AgentSearchEngine {
     if (!account.login_url || !account.username || !account.password) return null;
     const key = `${account.login_url}::${account.username}`;
     if (this.authCookies.has(key)) return this.authCookies.get(key);
+    let initCookie = '';
+    let postUrl = account.login_url;
+    const formFields = { username: account.username, email: account.username, password: account.password };
+    try {
+      const getRes = await this.fetcher(account.login_url, {
+        headers: { 'user-agent': 'AgentSearchEngine/0.2' },
+        signal: AbortSignal.timeout(this.fetchTimeoutMs),
+      });
+      const getCookies = typeof getRes.headers.getSetCookie === 'function'
+        ? getRes.headers.getSetCookie()
+        : (getRes.headers.get('set-cookie') ? [getRes.headers.get('set-cookie')] : []);
+      if (getCookies.length > 0) {
+        initCookie = getCookies.map((c) => c.split(';')[0]).join('; ');
+      }
+      const loginHtml = await getRes.text();
+      const actionMatch = loginHtml.match(/<form[^>]+action=["']([^"']+)["']/i);
+      if (actionMatch) {
+        postUrl = new URL(actionMatch[1], account.login_url).toString();
+      }
+      const hiddenRe = /<input[^>]+type=["']hidden["'][^>]*>/gi;
+      let hm;
+      while ((hm = hiddenRe.exec(loginHtml)) !== null) {
+        const nm = hm[0].match(/name=["']([^"']+)["']/i)?.[1];
+        const val = hm[0].match(/value=["']([^"']*)["']/i)?.[1] ?? '';
+        if (nm) formFields[nm] = val;
+      }
+      const userField = loginHtml.match(/<input[^>]+name=["']([^"']*(?:user|email|login)[^"']*)["']/i)?.[1];
+      if (userField) formFields[userField] = account.username;
+      const passField = loginHtml.match(/<input[^>]+type=["']password["'][^>]+name=["']([^"']+)["']/i)?.[1];
+      if (passField) formFields[passField] = account.password;
+    } catch { /* ignore pre-fetch errors */ }
     for (const [ct, body] of [
-      ['application/x-www-form-urlencoded', new URLSearchParams({ username: account.username, password: account.password }).toString()],
-      ['application/json', JSON.stringify({ username: account.username, password: account.password })],
+      ['application/x-www-form-urlencoded', new URLSearchParams(formFields).toString()],
+      ['application/json', JSON.stringify({ username: account.username, email: account.username, password: account.password })],
     ]) {
       try {
-        const res = await this.fetcher(account.login_url, {
+        const headers = { 'content-type': ct };
+        if (initCookie) headers.cookie = initCookie;
+        const res = await this.fetcher(postUrl, {
           method: 'POST',
-          headers: { 'content-type': ct },
+          headers,
           body,
           redirect: 'manual',
           signal: AbortSignal.timeout(this.fetchTimeoutMs),
@@ -911,6 +1071,12 @@ export class AgentSearchEngine {
       const headers = { 'user-agent': 'AgentSearchEngine/0.2' };
       const cookie = await this._resolveCookie(account);
       if (cookie) headers.cookie = cookie;
+      if (account?.token || account?.bearer) {
+        headers.authorization = `Bearer ${account.token ?? account.bearer}`;
+      }
+      if (account?.headers && typeof account.headers === 'object') {
+        Object.assign(headers, account.headers);
+      }
       const res = await this.fetcher(u.toString(), { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs) });
       if (!res.ok) return [];
       const ct = res.headers.get('content-type') ?? '';
@@ -982,7 +1148,10 @@ export class AgentSearchEngine {
             wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs),
           ];
           if (isSec) tasks.unshift(secEdgarSearch({ query }, this.fetcher, this.fetchTimeoutMs));
-          if (isLegal) tasks.unshift(wikisourceSearch({ query }, this.fetcher, this.fetchTimeoutMs));
+          if (isLegal) {
+            tasks.unshift(caseLawSearch({ query }, this.fetcher, this.fetchTimeoutMs));
+            tasks.push(wikisourceSearch({ query }, this.fetcher, this.fetchTimeoutMs));
+          }
           if (isEol) tasks.unshift(endoflifeSearch({ query }, this.fetcher, this.fetchTimeoutMs));
           const batches = await Promise.all(tasks);
           const merged = [];
@@ -1047,6 +1216,12 @@ export class AgentSearchEngine {
       };
       const cookie = await this._resolveCookie(account);
       if (cookie) headers.cookie = cookie;
+      if (account?.token || account?.bearer) {
+        headers.authorization = `Bearer ${account.token ?? account.bearer}`;
+      }
+      if (account?.headers && typeof account.headers === 'object') {
+        Object.assign(headers, account.headers);
+      }
       const res = await this.fetcher(url, {
         signal: controller.signal,
         headers,
@@ -1061,7 +1236,7 @@ export class AgentSearchEngine {
   }
 
   async _getParsed(url, account = null) {
-    const cacheKey = account?.cookie ? `${url}::auth` : url;
+    const cacheKey = account ? `${url}::auth:${account.username || account.email || 'cookie'}` : url;
     if (this.cache.has(cacheKey)) {
       this.stats.cacheHits += 1;
       return this.cache.get(cacheKey);
@@ -1168,7 +1343,7 @@ export class AgentSearchEngine {
       .sort((a, b) => b._rel - a._rel)
       .map(({ _rel, ...rest }) => rest);
 
-    const trimmedOutline = outline.slice(0, 30);
+    const trimmedOutline = outline.slice(0, 60);
     while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 48000) {
       trimmedOutline.pop();
     }

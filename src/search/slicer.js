@@ -243,15 +243,82 @@ function stripBoilerplate(html) {
 export function sliceHtml(html, options = {}) {
   const { now = Date.now(), staleAfterDays = 365 } = options;
   const raw = String(html ?? '');
+  if (raw.trim().startsWith('{') && raw.trim().endsWith('}')) {
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj) && Array.isArray(obj.casebody?.opinions)) {
+        const cites = Array.isArray(obj.citations) ? obj.citations.map((c) => c.cite).filter(Boolean).join(', ') : '';
+        const headerText = `${obj.name || obj.name_abbreviation || 'Case'}${cites ? ` (${cites})` : ''}\nCourt: ${obj.court?.name ?? ''}\nDecision Date: ${obj.decision_date ?? ''}`.trim();
+        const slices = [];
+        let idx = 1;
+        slices.push({
+          slice_id: `s-${idx++}`,
+          kind: 'section',
+          title: 'Case Metadata',
+          content: headerText,
+          tokens: estimateTokens(headerText),
+          preview: clip(headerText, 140),
+        });
+        for (const op of obj.casebody.opinions) {
+          const opTitle = `${op.type ? op.type[0].toUpperCase() + op.type.slice(1) : 'Opinion'}${op.author ? ` (${op.author})` : ''}`;
+          const paragraphs = String(op.text ?? '').split(/\n{2,}|\n(?=[A-Z0-9])/).map((p) => p.trim()).filter(Boolean);
+          let buf = '';
+          let part = 1;
+          for (const para of paragraphs) {
+            if (buf && buf.length + para.length > 1400) {
+              slices.push({
+                slice_id: `s-${idx++}`,
+                kind: 'section',
+                title: `${opTitle} — Part ${part++}`,
+                content: buf.trim(),
+                tokens: estimateTokens(buf),
+                preview: clip(buf, 140),
+              });
+              buf = para;
+            } else {
+              buf = buf ? `${buf}\n\n${para}` : para;
+            }
+          }
+          if (buf.trim()) {
+            slices.push({
+              slice_id: `s-${idx++}`,
+              kind: 'section',
+              title: part > 1 ? `${opTitle} — Part ${part}` : opTitle,
+              content: buf.trim(),
+              tokens: estimateTokens(buf),
+              preview: clip(buf, 140),
+            });
+          }
+        }
+        const totalTok = slices.reduce((s, x) => s + x.tokens, 0);
+        return {
+          title: obj.name_abbreviation || obj.name || 'Legal Opinion',
+          date: obj.decision_date ?? null,
+          warnings: [],
+          full_page_tokens: estimateTokens(raw),
+          visible_tokens: totalTok,
+          slices,
+        };
+      }
+    } catch { /* fall through */ }
+  }
   if (raw.trim().startsWith('[') && raw.trim().endsWith(']')) {
     try {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === 'object') {
-        const keys = Object.keys(arr[0]).filter((k) => arr[0][k] !== null && typeof arr[0][k] !== 'object').slice(0, 6);
+        const keySet = new Set();
+        for (const row of arr.slice(0, 10)) {
+          if (row && typeof row === 'object') {
+            for (const k of Object.keys(row)) {
+              if (row[k] !== null && typeof row[k] !== 'object') keySet.add(k);
+            }
+          }
+        }
+        const keys = [...keySet].slice(0, 10);
         if (keys.length > 0) {
           const header = `| ${keys.join(' | ')} |`;
           const sep = `| ${keys.map(() => '---').join(' | ')} |`;
-          const bodyRows = arr.slice(0, 25).map((row) => `| ${keys.map((k) => String(row[k] ?? '')).join(' | ')} |`);
+          const bodyRows = arr.slice(0, 40).map((row) => `| ${keys.map((k) => String(row[k] ?? '')).join(' | ')} |`);
           const md = [header, sep, ...bodyRows].join('\n');
           const tokens = estimateTokens(md);
           return {
