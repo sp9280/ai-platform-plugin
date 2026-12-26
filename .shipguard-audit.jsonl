@@ -1,0 +1,2 @@
+{"time": "2026-12-26T13:12:52", "tool": "run_command", "decision": "deny", "reason": "ShipGuard command policy: deny"}
+{"time": "2026-12-26T13:13:12", "tool": "run_command", "decision": "deny", "reason": "ShipGuard command policy: deny"}
