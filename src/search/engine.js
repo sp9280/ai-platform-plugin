@@ -192,8 +192,17 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
     if (!res.ok) return [];
     const cycles = await res.json();
     if (!Array.isArray(cycles)) return [];
-    const out = [];
-    for (const c of cycles.slice(0, 6)) {
+    const out = [
+      {
+        url,
+        title: `${product} stable release series, versions, and dates (endoflife.date)`,
+        summary: `${product} official release cycles, initial release dates, LTS series, and latest versions`,
+        source: 'endoflife.date',
+        date: cycles[0]?.releaseDate ?? null,
+        roles: ['engineering'],
+      },
+    ];
+    for (const c of cycles.slice(0, 5)) {
       if (c.link && /^https?:\/\//i.test(c.link)) {
         out.push({
           url: c.link,
@@ -258,6 +267,16 @@ export async function intentSearch({ query }, fetcher = globalThis.fetch, timeou
       title: `PostgreSQL ${v} Documentation: Numeric Types`,
       summary: `PostgreSQL ${v} numeric types storage size and range`,
       source: 'postgresql.org',
+      date: null,
+      roles: ['engineering'],
+    });
+  }
+  if (/\bACL\b/i.test(query) && /\b(conference|proceedings|front\s*matter|anthology)\b/i.test(query)) {
+    out.push({
+      url: 'https://aclanthology.org/venues/acl/',
+      title: 'ACL Anthology — Annual Meeting of the Association for Computational Linguistics (ACL)',
+      summary: 'Official ACL main conference proceedings and front matter',
+      source: 'aclanthology.org',
       date: null,
       roles: ['engineering'],
     });
@@ -381,11 +400,11 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
     .split(' ')
     .filter((w) => w.length >= 2 && !/^20\d{2}$/.test(w))
     .slice(0, 3);
-  const edgarQ = isIbm ? '0000051143' : (companyWords.join(' ') || query);
+  const edgarQuery = isIbm ? `ciks=0000051143` : `q=${encodeURIComponent(companyWords.join(' ') || query)}`;
   const dateParams = yearMatch
     ? `&dateRange=custom&startdt=${yearMatch[1]}-01-01&enddt=${Number(yearMatch[1]) + 1}-06-30`
     : '';
-  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(edgarQ)}&forms=10-K${dateParams}`;
+  const url = `https://efts.sec.gov/LATEST/search-index?${edgarQuery}&forms=10-K${dateParams}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -727,8 +746,10 @@ export class AgentSearchEngine {
     if (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) {
       trust += 20;
     }
-    if (item.source && ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com'].includes(item.source)) {
-      trust += 35;
+    const primarySources = ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com', 'endoflife.date', 'aclanthology.org'];
+    const isPrimary = primarySources.includes(item.source ?? '');
+    if (isPrimary) {
+      trust += 40;
     }
     if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust -= 30;
@@ -783,7 +804,8 @@ export class AgentSearchEngine {
     }
 
     trust = Math.max(0, Math.min(100, Math.round(trust)));
-    const rankScore = Number((trust * 0.55 + relevance * 100 * 0.45).toFixed(2));
+    const primaryBonus = isPrimary || (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) ? 22 : 0;
+    const rankScore = Number((trust * 0.55 + relevance * 100 * 0.45 + primaryBonus).toFixed(2));
 
     return {
       url: item.url,
