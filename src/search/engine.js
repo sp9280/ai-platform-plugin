@@ -135,10 +135,14 @@ export async function duckDuckGoSearch({ query }, fetcher = globalThis.fetch, ti
 }
 
 let _wikiGate = Promise.resolve();
+const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase)\b/gi;
+
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
-  const cleanQ = query.replace(/[^\w\s.'-]/g, ' ').replace(/\s+/g, ' ').trim();
-  const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&srlimit=8&format=json`;
-  const run = async () => {
+  const cleanQ = query.replace(/['’]s\b/gi, '').replace(/[^\w\s.-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const shortQ = cleanQ.replace(WIKI_STOP, ' ').replace(/\s+/g, ' ').trim();
+  const fetchWiki = async (qStr) => {
+    if (!qStr) return [];
+    const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(qStr)}&srlimit=8&format=json`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -170,14 +174,31 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
       clearTimeout(timer);
     }
   };
+  const run = async () => {
+    let hits = await fetchWiki(cleanQ);
+    if (hits.length === 0 && shortQ && shortQ !== cleanQ) {
+      hits = await fetchWiki(shortQ);
+    }
+    return hits;
+  };
   const ticket = _wikiGate.then(run, run);
-  _wikiGate = ticket.then(() => new Promise((r) => setTimeout(r, 150)), () => {});
+  _wikiGate = ticket.then(() => new Promise((r) => setTimeout(r, 120)), () => {});
   return ticket;
 }
 
 export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
-  const cleanQ = query.replace(/\b(10-K|FY\d{4}|Form|Consolidated|Balance|Sheets|Statements|Financial|Position|millions|dollars|what|was|were|the|in|as|of|on|per|from|use|not|and|answer)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(cleanQ || query)}&forms=10-K`;
+  const yearMatch = query.match(/\b(20\d{2})\b/);
+  const companyWords = query
+    .replace(/\b(10-K|FY\d{4}|Form|Consolidated|Statements|Financial|Position|Balance|Sheets|Annual|Report|Property|Plant|Equipment|Net|Total|Current|Assets|Goodwill|Deferred|Tax|Taxes|Carrying|Amount|Millions|Dollars|What|Was|Were|The|In|As|Of|On|At|Per|From|Use|Not|And|Answer|Line|Side|Note|Inc|Corp|Corporation|Company)\b/gi, ' ')
+    .replace(/['’]s\b/gi, '')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => w.length >= 2 && !/^20\d{2}$/.test(w))
+    .slice(0, 2);
+  const edgarQ = [...companyWords, ...(yearMatch ? [yearMatch[1]] : [])].join(' ') || query;
+  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(edgarQ)}&forms=10-K`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -379,12 +400,43 @@ export class AgentSearchEngine {
     this.findCache = new Map();
     this.inflightFinds = new Map();
     this.inflightPages = new Map();
+    this.authCookies = new Map();
+  }
+
+  async _resolveCookie(account) {
+    if (!account) return null;
+    if (account.cookie) return account.cookie;
+    if (!account.login_url || !account.username || !account.password) return null;
+    const key = `${account.login_url}::${account.username}`;
+    if (this.authCookies.has(key)) return this.authCookies.get(key);
+    try {
+      const res = await this.fetcher(account.login_url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: account.username, password: account.password }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.fetchTimeoutMs),
+      });
+      const rawSetCookie = res.headers.get('set-cookie');
+      if (rawSetCookie) {
+        const cookie = rawSetCookie.split(';')[0];
+        this.authCookies.set(key, cookie);
+        return cookie;
+      }
+    } catch {
+      // ignore login error
+    }
+    return null;
   }
 
   _scoreCandidate(item, queryTerms, role, maxAgeDays) {
     const nowMs = this.now();
-    const text = `${item.title} ${item.summary ?? ''} ${item.source ?? ''} ${item.url}`;
-    const relevance = scoreOverlap(queryTerms, text);
+    const titleText = String(item.title ?? '');
+    const bodyText = `${item.summary ?? ''} ${item.source ?? ''} ${item.url}`;
+    const text = `${titleText} ${bodyText}`;
+    const titleRel = scoreOverlap(queryTerms, titleText);
+    const bodyRel = scoreOverlap(queryTerms, bodyText);
+    const relevance = Number((titleRel * 0.7 + bodyRel * 0.3).toFixed(3));
 
     let trust = 55;
     if (TRUSTED_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
@@ -457,7 +509,8 @@ export class AgentSearchEngine {
       const u = new URL(searchUrl);
       if (!u.searchParams.has('q')) u.searchParams.set('q', query);
       const headers = { 'user-agent': 'AgentSearchEngine/0.2' };
-      if (account?.cookie) headers.cookie = account.cookie;
+      const cookie = await this._resolveCookie(account);
+      if (cookie) headers.cookie = cookie;
       const res = await this.fetcher(u.toString(), { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs) });
       if (!res.ok) return [];
       const ct = res.headers.get('content-type') ?? '';
@@ -581,10 +634,11 @@ export class AgentSearchEngine {
       const isSecOrWiki = /sec\.gov|wikipedia\.org/i.test(url);
       const headers = {
         'user-agent': isSecOrWiki
-          ? 'ShipGuardSearch/0.2 (contact@example.com)'
+          ? 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)'
           : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       };
-      if (account?.cookie) headers.cookie = account.cookie;
+      const cookie = await this._resolveCookie(account);
+      if (cookie) headers.cookie = cookie;
       const res = await this.fetcher(url, {
         signal: controller.signal,
         headers,

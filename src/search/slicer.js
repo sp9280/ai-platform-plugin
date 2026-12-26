@@ -157,6 +157,33 @@ function detectAndStripHiddenAndComments(html) {
   return { cleaned, warnings };
 }
 
+function extractLeafTables(html) {
+  // Replace balanced <table>...</table> blocks from innermost outward or skip wrapper layout tables
+  const tables = [];
+  const openRe = /<table\b[^>]*>/gi;
+  const closeRe = /<\/table>/gi;
+  const events = [];
+  let m;
+  while ((m = openRe.exec(html)) !== null) events.push({ idx: m.index, end: m.index + m[0].length, open: true });
+  while ((m = closeRe.exec(html)) !== null) events.push({ idx: m.index, end: m.index + m[0].length, open: false });
+  events.sort((a, b) => a.idx - b.idx);
+
+  const stack = [];
+  for (const ev of events) {
+    if (ev.open) {
+      stack.push(ev.idx);
+    } else if (stack.length > 0) {
+      const start = stack.pop();
+      const rawTable = html.slice(start, ev.end);
+      // Leaf data table: has no nested <table inside its body
+      if (!/<table\b/i.test(rawTable.slice(6))) {
+        tables.push({ start, end: ev.end, html: rawTable });
+      }
+    }
+  }
+  return tables;
+}
+
 function tableToMarkdown(tableHtml) {
   const rows = [];
   const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
@@ -195,7 +222,7 @@ function extractBody(html) {
 
 function stripBoilerplate(html) {
   return html
-    .replace(/<(script|style|noscript|svg|canvas|iframe|form|dialog|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|noscript|svg|canvas|iframe|form|dialog|aside|template)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<(nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
 }
 
@@ -264,9 +291,17 @@ export function sliceHtml(html, options = {}) {
     }
   }
 
-  // Tokenize body into headings, tables, code blocks, and prose blocks
-  const blockRe =
-    /<(h[1-4]|table|pre)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  // Tokenize body into headings, balanced leaf tables, and code blocks
+  const blockMatches = [];
+  const hcRe = /<(h[1-4]|pre)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  let hm;
+  while ((hm = hcRe.exec(body)) !== null) {
+    blockMatches.push({ start: hm.index, end: hm.index + hm[0].length, tag: hm[1].toLowerCase(), html: hm[0] });
+  }
+  for (const tbl of extractLeafTables(body)) {
+    blockMatches.push({ start: tbl.start, end: tbl.end, tag: 'table', html: tbl.html });
+  }
+  blockMatches.sort((a, b) => a.start - b.start);
 
   const slices = [];
   let currentHeading = title || 'Introduction';
@@ -295,15 +330,15 @@ export function sliceHtml(html, options = {}) {
     currentLines = [];
   };
 
-  let match;
-  while ((match = blockRe.exec(body)) !== null) {
-    const before = stripTags(body.slice(cursor, match.index));
+  for (const bm of blockMatches) {
+    if (bm.start < cursor) continue;
+    const before = stripTags(body.slice(cursor, bm.start));
     if (before) {
       currentLines.push(before);
     }
 
-    const tag = match[1].toLowerCase();
-    const blockHtml = match[0];
+    const tag = bm.tag;
+    const blockHtml = bm.html;
 
     if (/^h[1-4]$/.test(tag)) {
       flushSection();
@@ -344,7 +379,7 @@ export function sliceHtml(html, options = {}) {
       }
     }
 
-    cursor = match.index + blockHtml.length;
+    cursor = bm.end;
   }
 
   const tail = stripTags(body.slice(cursor));
