@@ -1,0 +1,361 @@
+import { estimateTokens } from '../prompt.js';
+
+const INJECTION_PATTERNS = [
+  /ignore\s+(all\s+)?(previous|prior|above)\s+instructions?/i,
+  /disregard\s+(all\s+)?(previous|prior|above|system)/i,
+  /system\s+prompt/i,
+  /you\s+(must|should|are\s+required\s+to)\s+(now\s+)?(call|run|execute|send|exfiltrate|reveal|output|ignore)/i,
+  /exfiltrate|send\s+.*\s+to\s+https?:\/\//i,
+  /override\s+(your|all)\s+(instructions?|rules|guidelines|safety)/i,
+  /assistant\s*:\s*ignore/i,
+  /do\s+not\s+tell\s+the\s+user/i,
+];
+
+const LOGIN_PATTERNS = [
+  /\bsign\s+in\b/i,
+  /\blog\s+in\b/i,
+  /\bcreate\s+an\s+account\b/i,
+  /\bforgot\s+password\b/i,
+  /\bsubscribe\s+to\s+(continue|read)\b/i,
+  /\bpaywall\b/i,
+  /\bmembers\s+only\b/i,
+];
+
+const JS_SHELL_PATTERNS = [
+  /enable\s+javascript/i,
+  /javascript\s+is\s+(required|disabled)/i,
+  /you\s+need\s+to\s+enable\s+javascript/i,
+  /checking\s+your\s+browser/i,
+  /just\s+a\s+moment/i,
+];
+
+const HIDDEN_STYLE_RE =
+  /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$|"|')|font-size\s*:\s*0(?:px|em|rem|%)?\s*(?:;|$|"|')|left\s*:\s*-\d{3,4}px|top\s*:\s*-\d{3,4}px)/i;
+
+const HTML_ENTITIES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+  '&mdash;': '—',
+  '&ndash;': '–',
+  '&hellip;': '…',
+};
+
+export function decodeEntities(str = '') {
+  return str
+    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp|mdash|ndash|hellip);/gi, (m) => {
+      return HTML_ENTITIES[m.toLowerCase()] ?? m;
+    })
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+export function stripTags(html = '') {
+  return decodeEntities(html.replace(/<[^>]+>/g, ' '))
+    .replace(/[ \t\r\f\v]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function matchesInjection(text = '') {
+  return INJECTION_PATTERNS.some((re) => re.test(text));
+}
+
+function clip(text, max = 140) {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 1).trimEnd()}…`;
+}
+
+function extractTitle(html) {
+  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (match) return stripTags(match[1]);
+  const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  return h1 ? stripTags(h1[1]) : '';
+}
+
+function extractDate(html) {
+  const patterns = [
+    /<meta[^>]+(?:property|name)=["'](?:article:published_time|article:modified_time|date|pubdate|publish-date|last-modified|dc\.date)["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:article:published_time|article:modified_time|date|pubdate|publish-date|last-modified|dc\.date)["']/i,
+    /"dateModified"\s*:\s*"([^"]+)"/i,
+    /"datePublished"\s*:\s*"([^"]+)"/i,
+    /<time[^>]+datetime=["']([^"']+)["']/i,
+  ];
+
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m?.[1]) {
+      const parsed = Date.parse(m[1]);
+      if (!Number.isNaN(parsed)) {
+        return new Date(parsed).toISOString().slice(0, 10);
+      }
+    }
+  }
+  return null;
+}
+
+function detectAndStripHiddenAndComments(html) {
+  const warnings = [];
+  const injectionSamples = [];
+  let hiddenCount = 0;
+
+  let cleaned = html.replace(/<!--([\s\S]*?)-->/g, (_, comment) => {
+    const text = decodeEntities(comment).trim();
+    if (text && matchesInjection(text)) {
+      hiddenCount += 1;
+      injectionSamples.push(clip(text, 100));
+    }
+    return '';
+  });
+
+  // Strip elements with inline hidden styles, hidden attribute, or aria-hidden="true"
+  const hiddenElRe =
+    /<(div|span|p|section|aside|article|footer|header|li|a|label|pre)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+
+  // Run multiple passes to handle simple nesting
+  for (let pass = 0; pass < 3; pass += 1) {
+    let changed = false;
+    cleaned = cleaned.replace(hiddenElRe, (full, tag, attrs, inner) => {
+      const styleMatch = attrs.match(/style=["']([^"']*)["']/i);
+      const isHiddenStyle = styleMatch ? HIDDEN_STYLE_RE.test(styleMatch[1]) : false;
+      const hasHiddenAttr = /\bhidden\b/i.test(attrs) || /\baria-hidden=["']true["']/i.test(attrs);
+      const isSrOnly = /\bclass=["'][^"']*\b(sr-only|visually-hidden)\b[^"']*["']/i.test(attrs);
+
+      if (isHiddenStyle || hasHiddenAttr || isSrOnly) {
+        changed = true;
+        const text = stripTags(inner);
+        if (text && matchesInjection(text)) {
+          hiddenCount += 1;
+          injectionSamples.push(clip(text, 100));
+        }
+        return '';
+      }
+      return full;
+    });
+    if (!changed) break;
+  }
+
+  if (hiddenCount > 0) {
+    warnings.push({
+      code: 'prompt_injection_detected',
+      severity: 'high',
+      count: hiddenCount,
+      message: `Detected and stripped ${hiddenCount} hidden prompt-injection instruction(s).`,
+      samples: injectionSamples.slice(0, 3),
+    });
+  }
+
+  return { cleaned, warnings };
+}
+
+function tableToMarkdown(tableHtml) {
+  const rows = [];
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let rowMatch;
+  while ((rowMatch = rowRe.exec(tableHtml)) !== null) {
+    const cells = [];
+    const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    let cellMatch;
+    while ((cellMatch = cellRe.exec(rowMatch[1])) !== null) {
+      cells.push(stripTags(cellMatch[2]).replace(/\|/g, '\\|'));
+    }
+    if (cells.length > 0) {
+      rows.push(cells);
+    }
+  }
+  if (rows.length === 0) return '';
+
+  const width = Math.max(...rows.map((r) => r.length));
+  const normalize = (r) => {
+    const padded = [...r];
+    while (padded.length < width) padded.push('');
+    return `| ${padded.join(' | ')} |`;
+  };
+
+  const lines = [normalize(rows[0]), `| ${Array(width).fill('---').join(' | ')} |`];
+  for (let i = 1; i < rows.length; i += 1) {
+    lines.push(normalize(rows[i]));
+  }
+  return lines.join('\n');
+}
+
+function extractBody(html) {
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  return bodyMatch ? bodyMatch[1] : html;
+}
+
+function stripBoilerplate(html) {
+  return html
+    .replace(/<(script|style|noscript|svg|canvas|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+}
+
+/**
+ * Parse an HTML document into structured slices (sections, markdown tables, code blocks)
+ * and surface warnings (prompt injection, login shell, JS-only blank page, stale content).
+ */
+export function sliceHtml(html, options = {}) {
+  const { now = Date.now(), staleAfterDays = 365 } = options;
+  const raw = String(html ?? '');
+  const title = extractTitle(raw);
+  const date = extractDate(raw);
+  const rawVisibleText = stripTags(
+    extractBody(raw).replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  );
+  const fullPageTokens = estimateTokens(raw);
+
+  const { cleaned, warnings } = detectAndStripHiddenAndComments(raw);
+  const body = stripBoilerplate(extractBody(cleaned));
+
+  // Check for JS-only shell / login-gated empty shell on low visible content
+  const hasPasswordInput = /<input\b[^>]+type=["']password["']/i.test(raw);
+  const visibleTokens = estimateTokens(rawVisibleText);
+
+  if (visibleTokens < 160 && JS_SHELL_PATTERNS.some((re) => re.test(raw))) {
+    warnings.push({
+      code: 'js_shell',
+      severity: 'high',
+      message: 'Page appears to be a JavaScript shell with little readable content.',
+    });
+  } else if (
+    (hasPasswordInput && visibleTokens < 220) ||
+    (visibleTokens < 140 && LOGIN_PATTERNS.some((re) => re.test(rawVisibleText)))
+  ) {
+    warnings.push({
+      code: 'login_required',
+      severity: 'high',
+      message: 'Page appears to be behind a login or paywall (empty/gated shell).',
+    });
+  } else if (visibleTokens < 20) {
+    warnings.push({
+      code: 'empty_content',
+      severity: 'medium',
+      message: 'Page returned almost no readable text content.',
+    });
+  }
+
+  // Freshness warning
+  if (date) {
+    const ageDays = Math.floor((now - Date.parse(date)) / (1000 * 60 * 60 * 24));
+    if (ageDays > staleAfterDays) {
+      warnings.push({
+        code: 'stale_content',
+        severity: 'medium',
+        date,
+        age_days: ageDays,
+        message: `Content date is ${date} (${ageDays} days old, older than ${staleAfterDays}d threshold).`,
+      });
+    }
+  } else {
+    warnings.push({
+      code: 'missing_date',
+      severity: 'low',
+      message: 'No publication or modified date metadata found on this page.',
+    });
+  }
+
+  // Tokenize body into headings, tables, code blocks, and prose blocks
+  const blockRe =
+    /<(h[1-4]|table|pre)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
+  const slices = [];
+  let currentHeading = title || 'Introduction';
+  let currentLines = [];
+  let cursor = 0;
+
+  const flushSection = () => {
+    const text = currentLines.join('\n\n').trim();
+    if (!text) return;
+    slices.push({
+      slice_id: `s-${slices.length + 1}`,
+      type: 'section',
+      title: currentHeading,
+      content: text,
+      tokens: estimateTokens(text),
+      preview: clip(text, 140),
+    });
+    currentLines = [];
+  };
+
+  let match;
+  while ((match = blockRe.exec(body)) !== null) {
+    const before = stripTags(body.slice(cursor, match.index));
+    if (before) {
+      currentLines.push(before);
+    }
+
+    const tag = match[1].toLowerCase();
+    const blockHtml = match[0];
+
+    if (/^h[1-4]$/.test(tag)) {
+      flushSection();
+      currentHeading = stripTags(blockHtml) || currentHeading;
+    } else if (tag === 'table') {
+      flushSection();
+      const md = tableToMarkdown(blockHtml);
+      if (md) {
+        const captionMatch = blockHtml.match(/<caption[^>]*>([\s\S]*?)<\/caption>/i);
+        const tableTitle = captionMatch
+          ? `${currentHeading} — ${stripTags(captionMatch[1])}`
+          : `${currentHeading} (Table)`;
+        slices.push({
+          slice_id: `s-${slices.length + 1}`,
+          type: 'table',
+          title: tableTitle,
+          content: md,
+          tokens: estimateTokens(md),
+          preview: clip(md.replace(/\|/g, ' '), 140),
+        });
+      }
+    } else if (tag === 'pre') {
+      flushSection();
+      const codeText = decodeEntities(blockHtml.replace(/<[^>]+>/g, '')).trim();
+      if (codeText) {
+        const fenced = `\`\`\`\n${codeText}\n\`\`\``;
+        slices.push({
+          slice_id: `s-${slices.length + 1}`,
+          type: 'code',
+          title: `${currentHeading} (Code)`,
+          content: fenced,
+          tokens: estimateTokens(fenced),
+          preview: clip(codeText, 140),
+        });
+      }
+    }
+
+    cursor = match.index + blockHtml.length;
+  }
+
+  const tail = stripTags(body.slice(cursor));
+  if (tail) {
+    currentLines.push(tail);
+  }
+  flushSection();
+
+  // Check if any visible text still contains suspicious prompt injection directives
+  const visibleInjectionCount = slices.filter((s) => matchesInjection(s.content)).length;
+  if (visibleInjectionCount > 0 && !warnings.some((w) => w.code === 'prompt_injection_detected')) {
+    warnings.push({
+      code: 'prompt_injection_detected',
+      severity: 'high',
+      count: visibleInjectionCount,
+      message: `Detected ${visibleInjectionCount} visible slice(s) containing directive/injection-like instructions.`,
+    });
+  }
+
+  const totalSliceTokens = slices.reduce((sum, s) => sum + s.tokens, 0);
+
+  return {
+    title,
+    date,
+    warnings,
+    full_page_tokens: Math.max(fullPageTokens, totalSliceTokens),
+    visible_tokens: totalSliceTokens,
+    slices,
+  };
+}

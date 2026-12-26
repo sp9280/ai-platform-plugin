@@ -3,6 +3,7 @@ import readline from 'node:readline';
 import { ModelRegistry } from './registry.js';
 import { renderTemplate, estimateCost } from './prompt.js';
 import { runPipeline } from './pipeline.js';
+import { AgentSearchEngine } from './search/engine.js';
 
 const SERVER_INFO = {
   name: 'ai-platform',
@@ -76,9 +77,47 @@ const TOOLS = [
       required: ['steps'],
     },
   },
+  {
+    name: 'find',
+    description: 'Search and rank links for an agent, each with a date, trust score, and why it fits.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        role: { type: 'string' },
+        freshness: { type: 'string' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'inspect',
+    description: 'Fetch a page and return only its structured outline and safety/freshness warnings without the full page body.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        query: { type: 'string' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'open',
+    description: 'Return only the requested section, table, or code slice of a page by slice_id along with token-savings metrics.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        slice_id: { type: 'string' },
+      },
+      required: ['url', 'slice_id'],
+    },
+  },
 ];
 
 const registry = new ModelRegistry();
+const searchEngine = new AgentSearchEngine();
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -116,6 +155,12 @@ async function callTool(name, args = {}) {
     }
     case 'run_pipeline':
       return runPipeline(args.steps, args.context ?? {}, { registry });
+    case 'find':
+      return searchEngine.find(args.query, args.role, args.freshness);
+    case 'inspect':
+      return searchEngine.inspect(args.url, args.query);
+    case 'open':
+      return searchEngine.open(args.url, args.slice_id);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

@@ -68,15 +68,28 @@ test('MCP server handles initialize, tools/list, and tools/call', async () => {
         arguments: { template: 'Hi {{name}}', variables: { name: 'Produck' } },
       },
     },
+    {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'find',
+        arguments: { query: 'agent search pricing', role: 'sales', freshness: 'month' },
+      },
+    },
   ]);
 
-  assert.equal(responses.length, 4);
+  assert.equal(responses.length, 5);
   assert.equal(responses[0].result.serverInfo.name, 'ai-platform');
-  assert.equal(responses[1].result.tools.length, 5);
+  assert.equal(responses[1].result.tools.length, 8);
 
   const routed = JSON.parse(responses[2].result.content[0].text);
   assert.equal(routed.selected.id, 'gpt-4.1-mini');
 
   const rendered = JSON.parse(responses[3].result.content[0].text);
   assert.equal(rendered.rendered, 'Hi Produck');
+
+  const found = JSON.parse(responses[4].result.content[0].text);
+  assert.ok(found.results.length >= 1);
+  assert.equal(found.results[0].url, 'https://benchmark.local/docs/agent-pricing-2026');
 });

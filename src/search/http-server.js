@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+import http from 'node:http';
+import { pathToFileURL } from 'node:url';
+import { AgentSearchEngine } from './engine.js';
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data, null, 2);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Invalid JSON body'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+export function createSearchServer(options = {}) {
+  const engine = options.engine ?? new AgentSearchEngine(options);
+
+  return http.createServer(async (req, res) => {
+    const method = req.method ?? 'GET';
+    const urlPath = (req.url ?? '/').split('?')[0];
+
+    try {
+      if (method === 'GET' && urlPath === '/health') {
+        sendJson(res, 200, { ok: true, service: 'agent-search-engine' });
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/find') {
+        const body = await readJsonBody(req);
+        const result = await engine.find(body.query, body.role, body.freshness);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/inspect') {
+        const body = await readJsonBody(req);
+        const result = await engine.inspect(body.url, body.query);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === 'POST' && urlPath === '/open') {
+        const body = await readJsonBody(req);
+        const result = await engine.open(body.url, body.slice_id);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      sendJson(res, 404, { error: `Not found: ${method} ${urlPath}` });
+    } catch (err) {
+      const status = /not found/i.test(err.message) ? 404 : 400;
+      sendJson(res, status, { error: err.message });
+    }
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const port = Number(process.env.PORT ?? 3847);
+  const host = process.env.HOST ?? '127.0.0.1';
+  const server = createSearchServer();
+  server.listen(port, host, () => {
+    console.log(`Agent Search Engine listening on http://${host}:${port}`);
+    console.log('Endpoints: POST /find, POST /inspect, POST /open, GET /health');
+  });
+}

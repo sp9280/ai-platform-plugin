@@ -2,6 +2,8 @@
 import { ModelRegistry } from './registry.js';
 import { renderTemplate, estimateCost } from './prompt.js';
 import { runPipeline } from './pipeline.js';
+import { AgentSearchEngine } from './search/engine.js';
+import { createSearchServer } from './search/http-server.js';
 
 function parseFlags(args) {
   const flags = {};
@@ -75,6 +77,35 @@ async function main() {
       console.log(JSON.stringify(result, null, 2));
       break;
     }
+    case 'find': {
+      if (!flags.query) throw new Error('--query is required');
+      const engine = new AgentSearchEngine();
+      const result = await engine.find(flags.query, flags.role ?? 'general', flags.freshness ?? 'any');
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+    case 'inspect': {
+      if (!flags.url) throw new Error('--url is required');
+      const engine = new AgentSearchEngine();
+      const result = await engine.inspect(flags.url, flags.query ?? '');
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+    case 'open': {
+      if (!flags.url || !flags.slice) throw new Error('--url and --slice are required');
+      const engine = new AgentSearchEngine();
+      const result = await engine.open(flags.url, flags.slice);
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+    case 'serve': {
+      const port = flags.port ? Number(flags.port) : 3847;
+      const server = createSearchServer();
+      server.listen(port, '127.0.0.1', () => {
+        console.log(`Agent Search Engine listening on http://127.0.0.1:${port}`);
+      });
+      return;
+    }
     case 'mcp': {
       await import('./mcp-server.js');
       break;
@@ -88,6 +119,10 @@ Commands:
   render    --template "Hello {{name}}" --vars '{"name":"World"}'
   estimate  --model ID --text "..." [--output-tokens N]
   pipeline  --steps '[...]' [--context '{...}']
+  find      --query "..." [--role engineering|security|sales|general] [--freshness any|week|month|year]
+  inspect   --url URL [--query "..."]
+  open      --url URL --slice slice_id
+  serve     [--port 3847]
   mcp       Start stdio MCP server`);
       break;
     }
