@@ -337,6 +337,18 @@ export function sliceHtml(html, options = {}) {
   }
   flushSection();
 
+  if (slices.length === 0) {
+    const fallbackText = rawVisibleText || title || 'No readable text extracted from page.';
+    slices.push({
+      slice_id: 's-1',
+      type: 'section',
+      title: title || 'Page Content',
+      content: fallbackText.slice(0, 4000),
+      tokens: estimateTokens(fallbackText.slice(0, 4000)),
+      preview: clip(fallbackText, 140),
+    });
+  }
+
   // Check if any visible text still contains suspicious prompt injection directives
   const visibleInjectionCount = slices.filter((s) => matchesInjection(s.content)).length;
   if (visibleInjectionCount > 0 && !warnings.some((w) => w.code === 'prompt_injection_detected')) {

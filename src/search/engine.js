@@ -121,6 +121,40 @@ export async function duckDuckGoSearch({ query }, fetcher = globalThis.fetch, ti
   }
 }
 
+export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
+  const url = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=8&namespace=0&format=json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, {
+      signal: controller.signal,
+      headers: { 'user-agent': 'AgentSearchEngine/0.2 (+https://github.com/sp9280/ai-platform-plugin)' },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const titles = Array.isArray(data?.[1]) ? data[1] : [];
+    const descs = Array.isArray(data?.[2]) ? data[2] : [];
+    const urls = Array.isArray(data?.[3]) ? data[3] : [];
+    const out = [];
+    for (let i = 0; i < urls.length; i += 1) {
+      if (!/^https?:\/\//i.test(urls[i] ?? '')) continue;
+      out.push({
+        url: urls[i],
+        title: titles[i] || urls[i],
+        summary: descs[i] || '',
+        source: 'en.wikipedia.org',
+        date: null,
+        roles: ['general'],
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Curated offline corpus so `find`, `inspect`, and `open` can be benchmarked
  * immediately without any external API keys. Includes real-world failure modes:
@@ -244,6 +278,7 @@ export class AgentSearchEngine {
     this.staleAfterDays = options.staleAfterDays ?? 365;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? 8000;
     this.cache = new Map();
+    this.findCache = new Map();
   }
 
   _scoreCandidate(item, queryTerms, role, maxAgeDays) {
@@ -329,10 +364,17 @@ export class AgentSearchEngine {
     }
 
     let candidates;
+    const cacheKey = `${query}::${role}::${freshness}`;
     if (this.searchProvider) {
       candidates = await this.searchProvider({ query, role, freshness });
     } else if (this.liveSearch) {
-      const live = await duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+      if (this.findCache.has(cacheKey)) {
+        return this.findCache.get(cacheKey);
+      }
+      let live = await duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+      if (live.length === 0) {
+        live = await wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+      }
       candidates = live.length > 0 ? live : this.corpus;
     } else {
       candidates = this.corpus;
@@ -347,13 +389,17 @@ export class AgentSearchEngine {
       .slice(0, 10)
       .map(({ _rankScore, ...rest }) => rest);
 
-    return {
+    const result = {
       query,
       role,
       freshness,
       total: ranked.length,
       results: ranked,
     };
+    if (this.liveSearch && !this.searchProvider) {
+      this.findCache.set(cacheKey, result);
+    }
+    return result;
   }
 
   async _loadHtml(url) {
