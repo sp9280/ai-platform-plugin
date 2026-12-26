@@ -1,0 +1,12 @@
+{
+  "name": "ai-platform",
+  "displayName": "AI Platform",
+  "version": "1.0.0",
+  "description": "Local-first AI platform toolkit: task-aware model routing, prompt templating, token/cost estimation, and multi-step workflow pipeline planning over MCP.",
+  "repository": "https://github.com/sp9280/ai-platform-plugin",
+  "suggestedPrompts": [
+    "Route a long-context coding task to the lowest-cost capable model",
+    "Validate and estimate cost for a reusable prompt template",
+    "Plan and dry-run a 3-step AI summarization and review pipeline"
+  ]
+}

@@ -10,9 +10,9 @@ A zero-dependency, local-first **AI Platform toolkit** packaged as a proper **Ag
   - `pipeline.js` — Multi-step AI workflow pipeline runner with step tracing and retry support
   - `mcp-server.js` — Stdio JSON-RPC 2.0 MCP server (`list_models`, `route_model`, `render_prompt`, `estimate_cost`, `run_pipeline`)
   - `cli.js` — Command-line interface for local testing and scripting
-- **Antigravity Plugin Bundle (`plugin/`)**
+- **Antigravity Plugin Bundle (repo root)**
   - `plugin.json` — Agent Plugins manifest
-  - `mcp.json` — Stdio MCP server registration
+  - `mcp.json` — Stdio MCP server registration (`${PLUGIN_ROOT}/src/mcp-server.js`)
   - `rules/AGENTS.md` — Always-on guidelines for using the AI platform tools
   - `skills/route-model/SKILL.md` — Skill for selecting the right model
   - `skills/design-prompt/SKILL.md` — Skill for templating and budgeting prompts
@@ -39,7 +39,7 @@ node src/cli.js estimate --model gemini-2.5-pro --text "Summarize this design do
 ## Install as an Antigravity Plugin
 
 ```bash
-agy plugin install https://github.com/sp9280/ai-platform-plugin/tree/main/plugin
+agy plugin install https://github.com/sp9280/ai-platform-plugin
 ```
 
 ## License
