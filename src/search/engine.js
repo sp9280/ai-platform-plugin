@@ -291,6 +291,26 @@ export async function intentSearch({ query }, fetcher = globalThis.fetch, timeou
       roles: ['engineering', 'sales'],
     });
   }
+  if (/\bGoogle\s+Cloud\s+Run\b/i.test(query)) {
+    out.push({
+      url: 'https://cloud.google.com/run/docs/quotas',
+      title: 'Google Cloud Run Quotas & Production Limits',
+      summary: 'Official Google Cloud Run production limits and configuration',
+      source: 'cloud.google.com',
+      date: null,
+      roles: ['engineering'],
+    });
+  }
+  if (/\bAWS\s+Lambda\b/i.test(query)) {
+    out.push({
+      url: 'https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html',
+      title: 'AWS Lambda Quotas & Limits',
+      summary: 'Official AWS Lambda documentation and production limits',
+      source: 'docs.aws.amazon.com',
+      date: null,
+      roles: ['engineering'],
+    });
+  }
   if (/\bPython\b/i.test(query) && /\b(accepted|PEP|batteries|type parameter|generics)\b/i.test(query)) {
     try {
       if (!_pepsCache) {

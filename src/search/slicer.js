@@ -57,6 +57,7 @@ export function decodeEntities(str = '') {
 export function stripTags(html = '') {
   return decodeEntities(
     html
+      .replace(/\sdata-mw=(?:"[^"]*"|'[^']*')/gi, '')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<li\b[^>]*>/gi, '\n- ')
       .replace(/<\/(p|div|li|section|article|blockquote|h[1-6])>/gi, '\n')
