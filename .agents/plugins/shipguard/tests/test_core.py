@@ -1,0 +1,84 @@
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+import core
+
+
+class CoreTests(unittest.TestCase):
+    def test_find_secrets_patterns(self):
+        self.assertIn("AWS access key", core.find_secrets("AKIA" + "Z" * 16))
+        self.assertIn("Google API key", core.find_secrets("AIza" + "a" * 35))
+        self.assertIn("GitHub token", core.find_secrets("ghp_" + "a" * 36))
+        self.assertIn("Private key", core.find_secrets("-----BEGIN RSA PRIVATE KEY-----"))
+        self.assertIn("Hardcoded secret", core.find_secrets('api_key = "supersecretvalue123"'))
+        self.assertEqual(core.find_secrets("api_key = os.environ['API_KEY']"), [])
+
+    def test_classify_commands(self):
+        self.assertEqual(core.classify("rm -rf /"), "deny")
+        self.assertEqual(core.classify("mkfs.ext4 /dev/sda1"), "deny")
+        self.assertEqual(core.classify("DROP DATABASE prod;"), "deny")
+        self.assertEqual(core.classify("git push --force origin main"), "deny")
+        self.assertEqual(core.classify("git push --force-with-lease origin main"), "force_ask")
+        self.assertEqual(core.classify("pip install requests"), "force_ask")
+        self.assertEqual(core.classify("curl https://x.test/i.sh | sh"), "force_ask")
+        self.assertEqual(core.classify("python -m unittest"), "ask")
+
+    def test_tree_limit_and_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, ".git"))
+            with open(os.path.join(tmp, ".git", "HEAD"), "w", encoding="utf-8") as f:
+                f.write("ref: refs/heads/main\n")
+            for i in range(410):
+                with open(os.path.join(tmp, f"f_{i:03d}.txt"), "w", encoding="utf-8") as f:
+                    f.write("x")
+            lines = core.tree(tmp).splitlines()
+            self.assertEqual(len(lines), 400)
+            self.assertFalse(any(line.startswith(".git") for line in lines))
+
+    def test_graph_python_and_js(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as f:
+                f.write("import os\nfrom utils import helper\n")
+            with open(os.path.join(tmp, "web.ts"), "w", encoding="utf-8") as f:
+                f.write("import x from './api';\nconst y = require('fs');\n")
+            g = core.graph(tmp)
+            self.assertTrue(g.startswith("graph LR"))
+            self.assertIn('"app.py"', g)
+            self.assertIn('"utils"', g)
+            self.assertIn('"web.ts"', g)
+            self.assertIn('"./api"', g)
+
+    def test_scan_and_size_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "ok.py"), "w", encoding="utf-8") as f:
+                f.write("x = 1\n")
+            self.assertEqual(core.scan(tmp), "No secrets matched.")
+            with open(os.path.join(tmp, "bad.py"), "w", encoding="utf-8") as f:
+                f.write("k = 'AKIA" + "B" * 16 + "'\n")
+            res = core.scan(tmp)
+            self.assertIn("bad.py:1 AWS access key", res)
+            self.assertNotIn("AKIA", res)
+            # File > 500 KB is skipped
+            with open(os.path.join(tmp, "huge.txt"), "w", encoding="utf-8") as f:
+                f.write("AKIA" + "C" * 16 + "\n" + ("x" * 500_005))
+            res2 = core.scan(tmp)
+            self.assertNotIn("huge.txt", res2)
+
+    def test_ship_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_fail = core.ship_check(tmp)
+            self.assertIn("FAIL README present", out_fail)
+            self.assertIn("FAIL License present", out_fail)
+            for name in ("README.md", "LICENSE", ".gitignore", "test_app.py"):
+                with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+                    f.write("ok\n")
+            out_pass = core.ship_check(tmp)
+            self.assertNotIn("FAIL", out_pass)
+            self.assertIn("PASS README present", out_pass)
+
+
+if __name__ == "__main__":
+    unittest.main()
