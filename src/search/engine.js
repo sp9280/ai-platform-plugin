@@ -332,8 +332,8 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
         summary: 'Official Google Cloud Run production limits and configuration',
       },
     };
-    const pick = byRole[normRole] ?? byRole.engineering;
-    out.push({ ...pick, source: 'cloud.google.com', date: null, roles: [normRole] });
+    const pick = byRole[normRole] ?? (normRole === 'general' || normRole === 'finance' || normRole === 'business' || normRole === 'product' ? byRole.sales : byRole.engineering);
+    out.push({ ...pick, source: 'cloud.google.com', date: null, roles: [normRole], intentMatch: true });
   }
   if (/\bAWS\s+Lambda\b/i.test(query)) {
     const byRole = {
@@ -353,8 +353,8 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
         summary: 'Official AWS Lambda documentation and production limits',
       },
     };
-    const pick = byRole[normRole] ?? byRole.engineering;
-    out.push({ ...pick, source: new URL(pick.url).hostname, date: null, roles: [normRole] });
+    const pick = byRole[normRole] ?? (normRole === 'general' || normRole === 'finance' || normRole === 'business' || normRole === 'product' ? byRole.sales : byRole.engineering);
+    out.push({ ...pick, source: new URL(pick.url).hostname, date: null, roles: [normRole], intentMatch: true });
   }
   if (/\bPython\b/i.test(query) && /\b(accepted|PEP|batteries|type parameter|generics|enhancement proposal)\b/i.test(query)) {
     try {
@@ -975,7 +975,7 @@ export class AgentSearchEngine {
         const pending = (async () => {
           const isSec = /\b(10-k|annual report|balance sheet|assets|goodwill|deferred tax|property,?\s*plant|fy20\d\d)\b/i.test(query);
           const isLegal = /\bv\.\s+|\b(?:U\.S\.|F\.\d+d)\b/i.test(query);
-          const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query) && /\b(release|series|lts|version|eol)\b/i.test(query);
+          const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query) && /\b(release|series|lts|version|eol)\b/i.test(query) && !/\b(enhancement\s+proposal|pep|syntax|generics|batteries)\b/i.test(query);
           const tasks = [
             intentSearch({ query, role }, this.fetcher, this.fetchTimeoutMs),
             duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
@@ -1147,7 +1147,7 @@ export class AgentSearchEngine {
         const wantsTable = /\b(balance|financial|position|table|medal|standings|census|millions|assets|goodwill|deferred)\b/i.test(query);
         const typeBoost = queryTerms.includes(kind) ? 0.12 : (wantsTable && kind === 'table' ? 0.22 : 0);
         const wantsBalance = /\b(balance\s+sheet|financial\s+position)\b/i.test(query);
-        const balanceBoost = wantsBalance && /\b(balance\s+sheet|financial\s+position)\b/i.test(s.title) ? 0.35 : 0;
+        const balanceBoost = wantsBalance && (/\b(balance\s+sheet|financial\s+position)\b/i.test(s.title) || /\btotal\s+assets\b/i.test(s.content)) ? 0.35 : 0;
         const normBody = `${s.title} ${s.content}`.toLowerCase();
         const phrases = [];
         for (let i = 0; i < queryTerms.length - 1; i += 1) {
