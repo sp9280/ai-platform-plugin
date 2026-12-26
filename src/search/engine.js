@@ -837,9 +837,17 @@ export class AgentSearchEngine {
         }
         const titleScore = weightedOverlap(s.title);
         const bodyScore = weightedOverlap(s.content);
-        const typeBoost = queryTerms.includes(kind) ? 0.12 : 0;
+        const wantsTable = /\b(balance|financial|position|table|medal|standings|census|millions|assets|goodwill|deferred)\b/i.test(query);
+        const typeBoost = queryTerms.includes(kind) ? 0.12 : (wantsTable && kind === 'table' ? 0.22 : 0);
+        const normBody = `${s.title} ${s.content}`.toLowerCase();
+        const phrases = [];
+        for (let i = 0; i < queryTerms.length - 1; i += 1) {
+          phrases.push(`${queryTerms[i]} ${queryTerms[i + 1]}`);
+        }
+        const phraseHits = phrases.filter((ph) => normBody.includes(ph)).length;
+        const phraseBoost = phrases.length > 0 ? Math.min(0.3, (phraseHits / phrases.length) * 0.45) : 0;
         const refPenalty = /^(references|external links|see also|notes|citations)\b/i.test(s.title) ? 0.5 : 1;
-        const _rel = Number((Math.min(1, bodyScore * 0.7 + titleScore * 0.3 + typeBoost) * refPenalty).toFixed(4));
+        const _rel = Number((Math.min(1.5, bodyScore * 0.7 + titleScore * 0.3 + typeBoost + phraseBoost) * refPenalty).toFixed(4));
         return {
           slice_id: s.slice_id,
           kind,

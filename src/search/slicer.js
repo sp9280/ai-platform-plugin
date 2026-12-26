@@ -348,12 +348,23 @@ export function sliceHtml(html, options = {}) {
       const md = tableToMarkdown(blockHtml);
       if (md) {
         const captionMatch = blockHtml.match(/<caption[^>]*>([\s\S]*?)<\/caption>/i);
-        const firstLine = md.split('\n')[0]?.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-        const tableTitle = captionMatch
-          ? `${currentHeading} — ${stripTags(captionMatch[1])}`
-          : firstLine
-            ? `${currentHeading} — ${firstLine}`
-            : `${currentHeading} (Table)`;
+        const nonEmptyRow = md
+          .split('\n')
+          .map((l) => l.replace(/\|/g, ' ').replace(/-/g, '').replace(/\s+/g, ' ').trim())
+          .find((l) => l.length >= 4);
+        const preHint = stripTags(body.slice(Math.max(0, bm.start - 300), bm.start))
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .pop();
+        const label = captionMatch
+          ? stripTags(captionMatch[1])
+          : preHint && preHint.length <= 70
+            ? `${preHint}${nonEmptyRow ? ' — ' + nonEmptyRow.slice(0, 50) : ''}`
+            : nonEmptyRow
+              ? nonEmptyRow.slice(0, 70)
+              : 'Table';
+        const tableTitle = `${currentHeading} — ${label}`;
         slices.push({
           slice_id: `s-${slices.length + 1}`,
           kind: 'table',
