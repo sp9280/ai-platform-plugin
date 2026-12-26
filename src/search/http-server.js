@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { AgentSearchEngine } from './engine.js';
+import { DASHBOARD_HTML } from './ui.js';
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -40,6 +41,15 @@ export function createSearchServer(options = {}) {
     const urlPath = (req.url ?? '/').split('?')[0];
 
     try {
+      if (method === 'GET' && urlPath === '/') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': Buffer.byteLength(DASHBOARD_HTML),
+        });
+        res.end(DASHBOARD_HTML);
+        return;
+      }
+
       if (method === 'GET' && urlPath === '/health') {
         sendJson(res, 200, { ok: true, service: 'agent-search-engine' });
         return;

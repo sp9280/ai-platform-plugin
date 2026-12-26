@@ -104,6 +104,9 @@ test('HTTP server exposes /health, /find, /inspect, and /open', async () => {
     const { port } = server.address();
     const base = `http://127.0.0.1:${port}`;
 
+    const html = await fetch(`${base}/`).then((r) => r.text());
+    assert.match(html, /ShipGuard × Produck/);
+
     const health = await fetch(`${base}/health`).then((r) => r.json());
     assert.equal(health.ok, true);
 
