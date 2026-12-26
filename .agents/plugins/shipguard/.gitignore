@@ -4,5 +4,6 @@ __pycache__/
 LAST_TEST.log
 audit_log.jsonl
 .shipguard-audit.jsonl
+.shipguard-capture.jsonl
 SHIPGUARD_REPORT.md
 dist/

@@ -2,7 +2,7 @@
   "name": "shipguard",
   "displayName": "ShipGuard",
   "description": "Universal AI agent productivity and safety gate: project brief, symbol search, repo tree, import graph, secret blocking, and command approval.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Map this repo",

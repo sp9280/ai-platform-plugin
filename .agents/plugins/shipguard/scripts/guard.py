@@ -6,8 +6,9 @@ import sys
 
 import audit
 import config
-from core import SENSITIVE_FILES, find_secrets, log_event
+from core import SENSITIVE_FILES, find_secrets
 from policy import classify, worst
+from root import find_root
 
 SHELL_TOOLS = {"run_command", "bash", "sh", "shell", "execute_command", "run_shell", "terminal", "beforeshellexecution"}
 PATH_KEYS = ("TargetFile", "AbsolutePath", "file_path", "path", "target_file", "filename")
@@ -115,11 +116,12 @@ if __name__ == "__main__":
     known, _ = parser.parse_known_args()
     try:
         payload = json.load(sys.stdin)
-        result = decide(payload, fmt=known.format)
+        root = find_root()
+        result = decide(payload, fmt=known.format, root=root)
         if result["decision"] in ("deny", "force_ask"):
             _, tool_name, _ = extract_call(payload)
             try:
-                audit.record(tool_name, result)
+                audit.record(tool_name, result, root)
             except OSError:
                 pass
         print(json.dumps(result))
