@@ -197,8 +197,8 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
       if (c.link && /^https?:\/\//i.test(c.link)) {
         out.push({
           url: c.link,
-          title: `${product} ${c.cycle} release (${c.releaseDate ?? ''}${c.lts ? ', LTS' : ''})`,
-          summary: `Cycle ${c.cycle}, latest ${c.latest ?? ''}, released ${c.releaseDate ?? ''}, EOL ${c.eol ?? ''}`,
+          title: `${product} ${c.cycle} stable series initial release (${c.releaseDate ?? ''}${c.lts ? ', LTS' : ''})`,
+          summary: `${product} stable feature series cycle ${c.cycle}, latest ${c.latest ?? ''}, released ${c.releaseDate ?? ''}, EOL ${c.eol ?? ''}`,
           source: new URL(c.link).hostname,
           date: c.releaseDate ?? null,
           roles: ['engineering'],
@@ -255,8 +255,15 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
   };
   const run = async () => {
     let hits = await fetchWiki(cleanQ);
-    if (hits.length === 0 && shortQ && shortQ !== cleanQ) {
-      hits = await fetchWiki(shortQ);
+    if (shortQ && shortQ !== cleanQ && (hits.length === 0 || cleanQ.split(' ').length > 5)) {
+      const shortHits = await fetchWiki(shortQ);
+      const seen = new Set(hits.map((h) => h.url));
+      for (const sh of shortHits) {
+        if (!seen.has(sh.url)) {
+          seen.add(sh.url);
+          hits.push(sh);
+        }
+      }
     }
     return hits;
   };
@@ -267,8 +274,9 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
 
 export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
   const yearMatch = query.match(/\b(20\d{2})\b/);
+  const isIbm = /\bIBM\b/i.test(query);
   let normQ = query
-    .replace(/\bIBM\b/gi, 'International Business Machines')
+    .replace(/\bIBM\b/gi, '0000051143')
     .replace(/\b(10-K|FY\d{4}|Form|Consolidated|Statements|Financial|Position|Balance|Sheets|Annual|Report|Property|Plant|Equipment|Net|Total|Current|Assets|Goodwill|Deferred|Tax|Taxes|Carrying|Amount|Millions|Dollars|What|Was|Were|The|In|As|Of|On|At|Per|From|Use|Not|And|Answer|Line|Side|Note|Inc|Corp|Corporation|Company)\b/gi, ' ');
   const companyWords = normQ
     .replace(/['’]s\b/gi, '')
@@ -278,7 +286,7 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
     .split(' ')
     .filter((w) => w.length >= 2 && !/^20\d{2}$/.test(w))
     .slice(0, 3);
-  const edgarQ = companyWords.join(' ') || query;
+  const edgarQ = isIbm ? '0000051143' : (companyWords.join(' ') || query);
   const dateParams = yearMatch
     ? `&dateRange=custom&startdt=${yearMatch[1]}-01-01&enddt=${Number(yearMatch[1]) + 1}-06-30`
     : '';
@@ -541,8 +549,8 @@ export class AgentSearchEngine {
     if (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) {
       trust += 20;
     }
-    if (item.source && ['go.dev', 'www.djangoproject.com', 'www.ruby-lang.org', 'sqlite.org', 'github.com'].includes(item.source) && item.why?.includes('Cycle')) {
-      trust += 25;
+    if (item.source && ['go.dev', 'www.djangoproject.com', 'www.ruby-lang.org', 'sqlite.org', 'github.com'].includes(item.source) && item.why?.includes('stable')) {
+      trust += 35;
     }
     if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust -= 30;
