@@ -57,6 +57,70 @@ function parseFreshnessDays(freshness) {
   return null;
 }
 
+function unwrapDuckDuckGoUrl(rawHref = '') {
+  let href = rawHref.replace(/&amp;/g, '&').trim();
+  if (href.startsWith('//')) href = `https:${href}`;
+  try {
+    const u = new URL(href);
+    const uddg = u.searchParams.get('uddg');
+    if (uddg && /^https?:\/\//i.test(uddg)) return uddg;
+    if (/^https?:\/\//i.test(href) && !u.hostname.endsWith('duckduckgo.com')) return href;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function duckDuckGoSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, {
+      signal: controller.signal,
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'accept-language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const strip = (s) => s.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+    const items = [];
+    const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    const snipRe = /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+    const snippets = [];
+    let sm;
+    while ((sm = snipRe.exec(html)) !== null) {
+      snippets.push(strip(sm[1] ?? sm[2] ?? ''));
+    }
+    let m;
+    let idx = 0;
+    const seen = new Set();
+    while ((m = linkRe.exec(html)) !== null && items.length < 10) {
+      const target = unwrapDuckDuckGoUrl(m[1]);
+      const title = strip(m[2]);
+      const summary = snippets[idx] ?? '';
+      idx += 1;
+      if (!target || seen.has(target) || !title) continue;
+      seen.add(target);
+      items.push({
+        url: target,
+        title,
+        summary,
+        source: new URL(target).hostname,
+        date: null,
+        roles: ['general'],
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Curated offline corpus so `find`, `inspect`, and `open` can be benchmarked
  * immediately without any external API keys. Includes real-world failure modes:
@@ -173,6 +237,7 @@ export const DEFAULT_CORPUS = [
 export class AgentSearchEngine {
   constructor(options = {}) {
     this.corpus = options.corpus ?? DEFAULT_CORPUS;
+    this.liveSearch = Boolean(options.liveSearch);
     this.searchProvider = options.searchProvider ?? null;
     this.fetcher = options.fetcher ?? globalThis.fetch;
     this.now = options.now ?? (() => Date.now());
@@ -263,9 +328,15 @@ export class AgentSearchEngine {
       throw new Error('query must be a non-empty string');
     }
 
-    const candidates = this.searchProvider
-      ? await this.searchProvider({ query, role, freshness })
-      : this.corpus;
+    let candidates;
+    if (this.searchProvider) {
+      candidates = await this.searchProvider({ query, role, freshness });
+    } else if (this.liveSearch) {
+      const live = await duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+      candidates = live.length > 0 ? live : this.corpus;
+    } else {
+      candidates = this.corpus;
+    }
 
     const queryTerms = tokenize(query);
     const maxAgeDays = parseFreshnessDays(freshness);
@@ -273,6 +344,7 @@ export class AgentSearchEngine {
     const ranked = candidates
       .map((item) => this._scoreCandidate(item, queryTerms, role, maxAgeDays))
       .sort((a, b) => b._rankScore - a._rankScore)
+      .slice(0, 10)
       .map(({ _rankScore, ...rest }) => rest);
 
     return {
@@ -360,7 +432,11 @@ export class AgentSearchEngine {
       })
       .sort((a, b) => b.relevance - a.relevance);
 
-    const outlineTokens = estimateTokens(JSON.stringify(outline));
+    const trimmedOutline = outline.slice(0, 40);
+    while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 56000) {
+      trimmedOutline.pop();
+    }
+    const outlineTokens = estimateTokens(JSON.stringify(trimmedOutline));
 
     return {
       url,
@@ -369,7 +445,7 @@ export class AgentSearchEngine {
       warnings: parsed.warnings,
       full_page_tokens: parsed.full_page_tokens,
       outline_tokens: outlineTokens,
-      outline,
+      outline: trimmedOutline,
     };
   }
 
@@ -397,12 +473,17 @@ export class AgentSearchEngine {
         ? Number(((tokensSaved / parsed.full_page_tokens) * 100).toFixed(1))
         : 0;
 
+    let content = slice.content;
+    if (Buffer.byteLength(content) > 220000) {
+      content = `${content.slice(0, 200000)}\n...[truncated]`;
+    }
+
     return {
       url,
       slice_id: slice.slice_id,
       type: slice.type,
       title: slice.title,
-      content: slice.content,
+      content,
       tokens: slice.tokens,
       full_page_tokens: parsed.full_page_tokens,
       tokens_saved: tokensSaved,

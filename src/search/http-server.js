@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { AgentSearchEngine } from './engine.js';
 
 function sendJson(res, status, data) {
-  const body = JSON.stringify(data, null, 2);
+  const body = JSON.stringify(data);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
@@ -77,7 +77,8 @@ export function createSearchServer(options = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORT ?? 3847);
   const host = process.env.HOST ?? '127.0.0.1';
-  const server = createSearchServer();
+  const liveSearch = process.env.SEARCH_MODE !== 'offline';
+  const server = createSearchServer({ engine: new AgentSearchEngine({ liveSearch }) });
   server.listen(port, host, () => {
     console.log(`Agent Search Engine listening on http://${host}:${port}`);
     console.log('Endpoints: POST /find, POST /inspect, POST /open, GET /health');
