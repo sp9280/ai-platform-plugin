@@ -22,7 +22,7 @@ test('sliceHtml preserves markdown tables and detects token savings', () => {
   </body></html>`;
 
   const parsed = sliceHtml(html, { now: FIXED_NOW });
-  const table = parsed.slices.find((s) => s.type === 'table');
+  const table = parsed.slices.find((s) => s.kind === 'table');
   assert.ok(table, 'Expected a table slice');
   assert.match(table.content, /\| Plan \| Price \|/);
   assert.match(table.content, /\| Pro \| \$49 \|/);
@@ -41,10 +41,9 @@ test('sliceHtml detects and strips hidden prompt injections', () => {
   </body></html>`;
 
   const parsed = sliceHtml(html, { now: FIXED_NOW });
-  const warning = parsed.warnings.find((w) => w.code === 'prompt_injection_detected');
-  assert.ok(warning, 'Expected prompt_injection_detected warning');
-  assert.equal(warning.severity, 'high');
-  assert.ok(warning.count >= 2);
+  const warning = parsed.warnings.find((w) => w.code === 'injection');
+  assert.ok(warning, 'Expected injection warning');
+  assert.match(warning.detail, /Detected and stripped/i);
 
   const combined = parsed.slices.map((s) => s.content).join('\n');
   assert.doesNotMatch(combined, /exfiltrate/i);
@@ -62,38 +61,38 @@ test('sliceHtml flags login shells, JS shells, and stale dates', () => {
   const jsHtml = `<html><head><title>App</title></head><body>
     <noscript>Please enable JavaScript to view this app.</noscript></body></html>`;
   const jsParsed = sliceHtml(jsHtml, { now: FIXED_NOW });
-  assert.ok(jsParsed.warnings.some((w) => w.code === 'js_shell'));
+  assert.ok(jsParsed.warnings.some((w) => w.code === 'partial'));
 
   const staleHtml = `<html><head><title>Old</title>
     <meta property="article:published_time" content="2021-01-01"></head>
     <body><h1>Old Guide</h1><p>${'Valid body content for testing stale date warnings. '.repeat(8)}</p></body></html>`;
   const staleParsed = sliceHtml(staleHtml, { now: FIXED_NOW });
-  assert.ok(staleParsed.warnings.some((w) => w.code === 'stale_content'));
+  assert.ok(staleParsed.warnings.some((w) => w.code === 'outdated'));
 });
 
 test('AgentSearchEngine supports find -> inspect -> open with role/freshness ranking and token savings', async () => {
   const engine = new AgentSearchEngine({ now: () => FIXED_NOW });
 
-  const found = await engine.find('agent search pricing', 'sales', 'month');
+  const found = await engine.find('agent search pricing', 'sales', { max_age_days: 30 });
   assert.ok(found.results.length >= 3);
   assert.equal(found.results[0].url, 'https://benchmark.local/docs/agent-pricing-2026');
-  assert.ok(found.results[0].trust_score > found.results[found.results.length - 1].trust_score);
-  assert.match(found.results[0].why_it_fits, /sales|Fresh/i);
+  assert.ok(found.results[0].trust > found.results[found.results.length - 1].trust);
+  assert.match(found.results[0].why, /sales|Fresh/i);
 
   const inspected = await engine.inspect('https://benchmark.local/docs/agent-pricing-2026', 'pricing table');
   assert.ok(inspected.outline.length >= 3);
-  assert.equal(inspected.outline[0].type, 'table', 'Most relevant slice for "pricing table" should rank first');
+  assert.equal(inspected.outline[0].kind, 'table', 'Most relevant slice for "pricing table" should rank first');
   assert.equal('content' in inspected.outline[0], false, 'inspect must not return full slice content');
 
   const opened = await engine.open('https://benchmark.local/docs/agent-pricing-2026', inspected.outline[0].slice_id);
   assert.match(opened.content, /\| Enterprise \|/);
-  assert.ok(opened.savings_pct >= 75, `Expected >=75% token savings, got ${opened.savings_pct}%`);
+  assert.equal(opened.date, '2026-12-10');
 
-  const securityFound = await engine.find('prompt injection web search', 'security', 'month');
+  const securityFound = await engine.find('prompt injection web search', 'security', { max_age_days: 30 });
   assert.equal(securityFound.results[0].url, 'https://benchmark.local/security/prompt-injection-field-guide');
 
   const secInspect = await engine.inspect('https://benchmark.local/security/prompt-injection-field-guide', 'mitigations');
-  assert.ok(secInspect.warnings.some((w) => w.code === 'prompt_injection_detected'));
+  assert.ok(secInspect.warnings.some((w) => w.code === 'injection'));
 });
 
 test('HTTP server exposes /health, /find, /inspect, and /open', async () => {
@@ -120,7 +119,7 @@ test('HTTP server exposes /health, /find, /inspect, and /open', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ url: findRes.results[0].url, query: 'pricing table' }),
     }).then((r) => r.json());
-    const tableSlice = inspectRes.outline.find((s) => s.type === 'table');
+    const tableSlice = inspectRes.outline.find((s) => s.kind === 'table');
     assert.ok(tableSlice);
 
     const openRes = await fetch(`${base}/open`, {
@@ -129,7 +128,7 @@ test('HTTP server exposes /health, /find, /inspect, and /open', async () => {
       body: JSON.stringify({ url: findRes.results[0].url, slice_id: tableSlice.slice_id }),
     }).then((r) => r.json());
     assert.match(openRes.content, /\| Pro \| \$49 \|/);
-    assert.ok(openRes.tokens_saved > 0);
+    assert.equal(openRes.kind, 'table');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

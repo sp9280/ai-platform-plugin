@@ -47,29 +47,33 @@ export function createSearchServer(options = {}) {
 
       if (method === 'POST' && urlPath === '/find') {
         const body = await readJsonBody(req);
-        const result = await engine.find(body.query, body.role, body.freshness);
+        const result = await engine.find(body.query, body.role, body.freshness, {
+          source: body.source,
+          account: body.account,
+        });
         sendJson(res, 200, result);
         return;
       }
 
       if (method === 'POST' && urlPath === '/inspect') {
         const body = await readJsonBody(req);
-        const result = await engine.inspect(body.url, body.query);
+        const result = await engine.inspect(body.url, body.query, { account: body.account });
         sendJson(res, 200, result);
         return;
       }
 
       if (method === 'POST' && urlPath === '/open') {
         const body = await readJsonBody(req);
-        const result = await engine.open(body.url, body.slice_id);
+        const result = await engine.open(body.url, body.slice_id, { account: body.account });
         sendJson(res, 200, result);
         return;
       }
 
-      sendJson(res, 404, { error: `Not found: ${method} ${urlPath}` });
+      sendJson(res, 404, { error: { code: 'not_found', message: `Not found: ${method} ${urlPath}` } });
     } catch (err) {
-      const status = /not found/i.test(err.message) ? 404 : 400;
-      sendJson(res, status, { error: err.message });
+      const isNotFound = /not found|404/i.test(err.message);
+      const status = isNotFound ? 404 : 400;
+      sendJson(res, status, { error: { code: isNotFound ? 'not_found' : 'internal', message: err.message } });
     }
   });
 }

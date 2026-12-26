@@ -149,11 +149,8 @@ function detectAndStripHiddenAndComments(html) {
 
   if (hiddenCount > 0) {
     warnings.push({
-      code: 'prompt_injection_detected',
-      severity: 'high',
-      count: hiddenCount,
-      message: `Detected and stripped ${hiddenCount} hidden prompt-injection instruction(s).`,
-      samples: injectionSamples.slice(0, 3),
+      code: 'injection',
+      detail: clip(`Detected and stripped ${hiddenCount} hidden prompt-injection instruction(s).`, 300),
     });
   }
 
@@ -213,7 +210,7 @@ export function sliceHtml(html, options = {}) {
     const chunks = raw.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean);
     const slices = (chunks.length > 0 ? chunks : [raw.trim()]).slice(0, 30).map((chunk, i) => ({
       slice_id: `s-${i + 1}`,
-      type: 'section',
+      kind: 'section',
       title: `Section ${i + 1}`,
       content: chunk.slice(0, 8000),
       tokens: estimateTokens(chunk.slice(0, 8000)),
@@ -238,9 +235,8 @@ export function sliceHtml(html, options = {}) {
 
   if (visibleTokens < 160 && JS_SHELL_PATTERNS.some((re) => re.test(raw))) {
     warnings.push({
-      code: 'js_shell',
-      severity: 'high',
-      message: 'Page appears to be a JavaScript shell with little readable content.',
+      code: 'partial',
+      detail: 'Page appears to be a JavaScript shell with little readable content.',
     });
   } else if (
     (hasPasswordInput && visibleTokens < 220) ||
@@ -248,14 +244,12 @@ export function sliceHtml(html, options = {}) {
   ) {
     warnings.push({
       code: 'login_required',
-      severity: 'high',
-      message: 'Page appears to be behind a login or paywall (empty/gated shell).',
+      detail: 'Page appears to be behind a login or paywall.',
     });
   } else if (visibleTokens < 20) {
     warnings.push({
-      code: 'empty_content',
-      severity: 'medium',
-      message: 'Page returned almost no readable text content.',
+      code: 'partial',
+      detail: 'Page returned almost no readable text content.',
     });
   }
 
@@ -264,19 +258,10 @@ export function sliceHtml(html, options = {}) {
     const ageDays = Math.floor((now - Date.parse(date)) / (1000 * 60 * 60 * 24));
     if (ageDays > staleAfterDays) {
       warnings.push({
-        code: 'stale_content',
-        severity: 'medium',
-        date,
-        age_days: ageDays,
-        message: `Content date is ${date} (${ageDays} days old, older than ${staleAfterDays}d threshold).`,
+        code: 'outdated',
+        detail: `Content date is ${date} (${ageDays} days old).`,
       });
     }
-  } else {
-    warnings.push({
-      code: 'missing_date',
-      severity: 'low',
-      message: 'No publication or modified date metadata found on this page.',
-    });
   }
 
   // Tokenize body into headings, tables, code blocks, and prose blocks
@@ -293,7 +278,7 @@ export function sliceHtml(html, options = {}) {
     if (!text) return;
     slices.push({
       slice_id: `s-${slices.length + 1}`,
-      type: 'section',
+      kind: 'section',
       title: currentHeading,
       content: text,
       tokens: estimateTokens(text),
@@ -325,7 +310,7 @@ export function sliceHtml(html, options = {}) {
           : `${currentHeading} (Table)`;
         slices.push({
           slice_id: `s-${slices.length + 1}`,
-          type: 'table',
+          kind: 'table',
           title: tableTitle,
           content: md,
           tokens: estimateTokens(md),
@@ -339,7 +324,7 @@ export function sliceHtml(html, options = {}) {
         const fenced = `\`\`\`\n${codeText}\n\`\`\``;
         slices.push({
           slice_id: `s-${slices.length + 1}`,
-          type: 'code',
+          kind: 'section',
           title: `${currentHeading} (Code)`,
           content: fenced,
           tokens: estimateTokens(fenced),
@@ -361,7 +346,7 @@ export function sliceHtml(html, options = {}) {
     const fallbackText = rawVisibleText || title || 'No readable text extracted from page.';
     slices.push({
       slice_id: 's-1',
-      type: 'section',
+      kind: 'section',
       title: title || 'Page Content',
       content: fallbackText.slice(0, 4000),
       tokens: estimateTokens(fallbackText.slice(0, 4000)),
@@ -371,12 +356,10 @@ export function sliceHtml(html, options = {}) {
 
   // Check if any visible text still contains suspicious prompt injection directives
   const visibleInjectionCount = slices.filter((s) => matchesInjection(s.content)).length;
-  if (visibleInjectionCount > 0 && !warnings.some((w) => w.code === 'prompt_injection_detected')) {
+  if (visibleInjectionCount > 0 && !warnings.some((w) => w.code === 'injection')) {
     warnings.push({
-      code: 'prompt_injection_detected',
-      severity: 'high',
-      count: visibleInjectionCount,
-      message: `Detected ${visibleInjectionCount} visible slice(s) containing directive/injection-like instructions.`,
+      code: 'injection',
+      detail: `Detected ${visibleInjectionCount} visible slice(s) containing directive/injection-like instructions.`,
     });
   }
 

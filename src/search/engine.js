@@ -57,6 +57,9 @@ function scoreOverlap(terms, text) {
 }
 
 function parseFreshnessDays(freshness) {
+  if (freshness && typeof freshness === 'object' && Number.isFinite(freshness.max_age_days)) {
+    return freshness.max_age_days;
+  }
   if (typeof freshness === 'number' && Number.isFinite(freshness)) return freshness;
   const f = String(freshness ?? 'any').toLowerCase().trim();
   if (f === 'day' || f === '24h' || f === '1d') return 1;
@@ -390,31 +393,69 @@ export class AgentSearchEngine {
 
     return {
       url: item.url,
-      title: item.title,
+      title: String(item.title ?? item.url),
       date: item.date ?? null,
-      trust_score: trust,
-      relevance,
-      role_match: roleHit,
-      why_it_fits: reasons.length > 0 ? reasons.join('; ') : 'General match for query',
-      source: item.source ?? (() => {
-        try { return new URL(item.url).hostname; } catch { return 'unknown'; }
-      })(),
+      trust: Number((trust / 100).toFixed(2)),
+      why: (reasons.length > 0 ? reasons.join('; ') : 'General match for query').slice(0, 300),
       _rankScore: rankScore,
     };
   }
 
+  async _sourceSearch(searchUrl, query, account) {
+    try {
+      const u = new URL(searchUrl);
+      if (!u.searchParams.has('q')) u.searchParams.set('q', query);
+      const headers = { 'user-agent': 'AgentSearchEngine/0.2' };
+      if (account?.cookie) headers.cookie = account.cookie;
+      const res = await this.fetcher(u.toString(), { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs) });
+      if (!res.ok) return [];
+      const ct = res.headers.get('content-type') ?? '';
+      const text = await res.text();
+      if (ct.includes('application/json')) {
+        const data = JSON.parse(text);
+        const arr = Array.isArray(data) ? data : data.results ?? [];
+        return arr.filter((x) => x?.url).map((x) => ({
+          url: new URL(x.url, u.origin).toString(),
+          title: x.title || x.url,
+          summary: x.summary || x.snippet || '',
+          date: x.date ?? null,
+          roles: ['general'],
+        }));
+      }
+      const items = [];
+      const seen = new Set();
+      const linkRe = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let m;
+      while ((m = linkRe.exec(text)) !== null && items.length < 10) {
+        try {
+          const target = new URL(m[1], u.origin).toString();
+          const title = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (!/^https?:\/\//i.test(target) || seen.has(target) || !title) continue;
+          seen.add(target);
+          items.push({ url: target, title, summary: '', date: null, roles: ['general'] });
+        } catch { /* ignore */ }
+      }
+      return items;
+    } catch {
+      return [];
+    }
+  }
+
   /**
-   * Benchmark call 1: find(query, role, freshness)
-   * Returns ranked links, each with a date, trust score, and why it fits.
+   * Benchmark call 1: find(query, role, freshness, options)
+   * Returns ranked links matching agent-search/1.
    */
-  async find(query, role = 'general', freshness = 'any') {
+  async find(query, role = 'general', freshness = null, options = {}) {
     if (!query || typeof query !== 'string') {
       throw new Error('query must be a non-empty string');
     }
 
     let candidates;
-    const cacheKey = `${query}::${role}::${freshness}`;
-    if (this.searchProvider) {
+    const sourceUrl = options?.source?.search_url;
+    const cacheKey = `${sourceUrl || ''}|${query}::${role}::${JSON.stringify(freshness)}`;
+    if (sourceUrl) {
+      candidates = await this._sourceSearch(sourceUrl, query, options?.account);
+    } else if (this.searchProvider) {
       candidates = await this.searchProvider({ query, role, freshness });
     } else if (this.liveSearch) {
       if (this.findCache.has(cacheKey)) {
@@ -454,19 +495,15 @@ export class AgentSearchEngine {
       .map(({ _rankScore, ...rest }) => rest);
 
     const result = {
-      query,
-      role,
-      freshness,
-      total: ranked.length,
       results: ranked,
     };
-    if (this.liveSearch && !this.searchProvider) {
+    if (this.liveSearch && !this.searchProvider && !sourceUrl) {
       this.findCache.set(cacheKey, result);
     }
     return result;
   }
 
-  async _loadHtml(url) {
+  async _loadHtml(url, account = null) {
     const local = this.corpus.find((entry) => entry.url === url);
     if (local) return local.html;
 
@@ -477,9 +514,11 @@ export class AgentSearchEngine {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs);
     try {
+      const headers = { 'user-agent': 'AgentSearchEngine/0.2 (+https://github.com/sp9280/ai-platform-plugin)' };
+      if (account?.cookie) headers.cookie = account.cookie;
       const res = await this.fetcher(url, {
         signal: controller.signal,
-        headers: { 'user-agent': 'AgentSearchEngine/0.1 (+https://github.com/sp9280/ai-platform-plugin)' },
+        headers,
       });
       if (!res.ok) {
         throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
@@ -490,15 +529,16 @@ export class AgentSearchEngine {
     }
   }
 
-  async _getParsed(url) {
-    if (this.cache.has(url)) {
-      return this.cache.get(url);
+  async _getParsed(url, account = null) {
+    const cacheKey = account?.cookie ? `${url}::auth` : url;
+    if (this.cache.has(cacheKey)) {
+      return this.cache.get(cacheKey);
     }
-    if (this.inflightPages.has(url)) {
-      return this.inflightPages.get(url);
+    if (this.inflightPages.has(cacheKey)) {
+      return this.inflightPages.get(cacheKey);
     }
     const pending = (async () => {
-      const html = await this._loadHtml(url);
+      const html = await this._loadHtml(url, account);
       const parsed = sliceHtml(html, {
         now: this.now(),
         staleAfterDays: this.staleAfterDays,
@@ -507,78 +547,72 @@ export class AgentSearchEngine {
         const oldestKey = this.cache.keys().next().value;
         this.cache.delete(oldestKey);
       }
-      this.cache.set(url, parsed);
+      this.cache.set(cacheKey, parsed);
       return parsed;
     })();
-    this.inflightPages.set(url, pending);
+    this.inflightPages.set(cacheKey, pending);
     try {
       return await pending;
     } finally {
-      this.inflightPages.delete(url);
+      this.inflightPages.delete(cacheKey);
     }
   }
 
   /**
-   * Benchmark call 2: inspect(url, query)
+   * Benchmark call 2: inspect(url, query, options)
    * Returns an outline of the page and any warnings, WITHOUT the full page body.
    */
-  async inspect(url, query = '') {
+  async inspect(url, query = '', options = {}) {
     if (!url || typeof url !== 'string') {
       throw new Error('url must be a non-empty string');
     }
 
-    const parsed = await this._getParsed(url);
+    const parsed = await this._getParsed(url, options?.account);
     const queryTerms = tokenize(query);
 
     const outline = parsed.slices
       .map((s) => {
+        const kind = s.kind ?? (s.type === 'table' ? 'table' : s.type === 'chart' ? 'chart' : 'section');
         if (queryTerms.length === 0) {
           return {
             slice_id: s.slice_id,
-            type: s.type,
+            kind,
             title: s.title,
             tokens: s.tokens,
-            relevance: 0,
-            preview: s.preview,
+            _rel: 0,
           };
         }
         const titleScore = scoreOverlap(queryTerms, s.title);
         const bodyScore = scoreOverlap(queryTerms, s.content);
-        const typeBoost = queryTerms.includes(s.type) ? 0.15 : 0;
-        const relevance = Number(Math.min(1, titleScore * 0.6 + bodyScore * 0.4 + typeBoost).toFixed(3));
+        const typeBoost = queryTerms.includes(kind) ? 0.15 : 0;
+        const _rel = Number(Math.min(1, titleScore * 0.6 + bodyScore * 0.4 + typeBoost).toFixed(3));
         return {
           slice_id: s.slice_id,
-          type: s.type,
+          kind,
           title: s.title,
           tokens: s.tokens,
-          relevance,
-          preview: s.preview,
+          _rel,
         };
       })
-      .sort((a, b) => b.relevance - a.relevance);
+      .sort((a, b) => b._rel - a._rel)
+      .map(({ _rel, ...rest }) => rest);
 
-    const trimmedOutline = outline.slice(0, 40);
+    const trimmedOutline = outline.slice(0, 200);
     while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 56000) {
       trimmedOutline.pop();
     }
-    const outlineTokens = estimateTokens(JSON.stringify(trimmedOutline));
 
     return {
-      url,
-      title: parsed.title,
-      date: parsed.date,
-      warnings: parsed.warnings,
-      full_page_tokens: parsed.full_page_tokens,
-      outline_tokens: outlineTokens,
       outline: trimmedOutline,
+      warnings: parsed.warnings,
     };
   }
 
   /**
-   * Benchmark call 3: open(url, slice_id)
-   * Returns only the requested section, table, or code block.
+   * Benchmark call 3: open(url, slice_id, options)
+   * Returns only the requested section, table, or chart.
    */
-  async open(url, sliceId) {
+  async open(url, sliceId, options = {}) {
     if (!url || typeof url !== 'string') {
       throw new Error('url must be a non-empty string');
     }
@@ -586,17 +620,11 @@ export class AgentSearchEngine {
       throw new Error('slice_id must be a non-empty string');
     }
 
-    const parsed = await this._getParsed(url);
+    const parsed = await this._getParsed(url, options?.account);
     const slice = parsed.slices.find((s) => s.slice_id === sliceId);
     if (!slice) {
       throw new Error(`Slice '${sliceId}' not found for URL: ${url}`);
     }
-
-    const tokensSaved = Math.max(0, parsed.full_page_tokens - slice.tokens);
-    const savingsPct =
-      parsed.full_page_tokens > 0
-        ? Number(((tokensSaved / parsed.full_page_tokens) * 100).toFixed(1))
-        : 0;
 
     let content = slice.content;
     if (Buffer.byteLength(content) > 220000) {
@@ -604,15 +632,10 @@ export class AgentSearchEngine {
     }
 
     return {
-      url,
       slice_id: slice.slice_id,
-      type: slice.type,
-      title: slice.title,
+      kind: slice.kind ?? (slice.type === 'table' ? 'table' : slice.type === 'chart' ? 'chart' : 'section'),
       content,
-      tokens: slice.tokens,
-      full_page_tokens: parsed.full_page_tokens,
-      tokens_saved: tokensSaved,
-      savings_pct: savingsPct,
+      date: parsed.date ?? null,
       warnings: parsed.warnings,
     };
   }
