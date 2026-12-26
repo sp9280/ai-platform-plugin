@@ -27,6 +27,7 @@ const TRUSTED_DOMAINS = [
   'ietf.org',
   'w3.org',
   'wikipedia.org',
+  'sec.gov',
   '.gov',
   '.edu',
 ];
@@ -51,7 +52,8 @@ function scoreOverlap(terms, text) {
   const hay = String(text ?? '').toLowerCase();
   let hits = 0;
   for (const term of terms) {
-    if (hay.includes(term)) hits += 1;
+    const stem = term.length > 3 && term.endsWith('s') ? term.slice(0, -1) : term;
+    if (hay.includes(term) || (stem !== term && hay.includes(stem))) hits += 1;
   }
   return Number((hits / terms.length).toFixed(3));
 }
@@ -441,6 +443,9 @@ export class AgentSearchEngine {
     let trust = 55;
     if (TRUSTED_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust += 25;
+    }
+    if (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) {
+      trust += 20;
     }
     if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust -= 30;

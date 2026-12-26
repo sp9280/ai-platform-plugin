@@ -51,6 +51,7 @@ export function createSearchServer(options = {}) {
           source: body.source,
           account: body.account,
         });
+        console.error(`[find] q="${String(body.query ?? '').slice(0, 50)}" src=${Boolean(body.source?.search_url)} -> ${result.results?.[0]?.url ?? 'none'}`);
         sendJson(res, 200, result);
         return;
       }
