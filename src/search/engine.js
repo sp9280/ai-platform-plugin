@@ -26,6 +26,16 @@ const TRUSTED_DOMAINS = [
   'benchmark.local',
   'ietf.org',
   'w3.org',
+  'wikipedia.org',
+  '.gov',
+  '.edu',
+];
+
+const LOW_QUALITY_DOMAINS = [
+  'pinterest.',
+  'facebook.com',
+  'instagram.com',
+  'tiktok.com',
 ];
 
 function tokenize(str = '') {
@@ -155,6 +165,39 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
   }
 }
 
+export async function duckDuckGoLiteSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
+  const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, {
+      signal: controller.signal,
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const strip = (s) => s.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+    const items = [];
+    const seen = new Set();
+    const linkRe = /<a[^>]+class="[^"]*result-link[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = linkRe.exec(html)) !== null && items.length < 10) {
+      const target = unwrapDuckDuckGoUrl(m[1]);
+      const title = strip(m[2]);
+      if (!target || seen.has(target) || !title) continue;
+      seen.add(target);
+      items.push({ url: target, title, summary: '', source: new URL(target).hostname, date: null, roles: ['general'] });
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Curated offline corpus so `find`, `inspect`, and `open` can be benchmarked
  * immediately without any external API keys. Includes real-world failure modes:
@@ -277,8 +320,11 @@ export class AgentSearchEngine {
     this.now = options.now ?? (() => Date.now());
     this.staleAfterDays = options.staleAfterDays ?? 365;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? 8000;
+    this.maxCacheEntries = options.maxCacheEntries ?? 200;
     this.cache = new Map();
     this.findCache = new Map();
+    this.inflightFinds = new Map();
+    this.inflightPages = new Map();
   }
 
   _scoreCandidate(item, queryTerms, role, maxAgeDays) {
@@ -289,6 +335,9 @@ export class AgentSearchEngine {
     let trust = 55;
     if (TRUSTED_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust += 25;
+    }
+    if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
+      trust -= 30;
     }
 
     const spamHit = SPAM_PATTERNS.some((re) => re.test(text));
@@ -371,11 +420,26 @@ export class AgentSearchEngine {
       if (this.findCache.has(cacheKey)) {
         return this.findCache.get(cacheKey);
       }
-      let live = await duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs);
-      if (live.length === 0) {
-        live = await wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+      if (this.inflightFinds.has(cacheKey)) {
+        candidates = await this.inflightFinds.get(cacheKey);
+      } else {
+        const pending = (async () => {
+          let live = await duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+          if (live.length === 0) {
+            live = await duckDuckGoLiteSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+          }
+          if (live.length === 0) {
+            live = await wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+          }
+          return live.length > 0 ? live : this.corpus;
+        })();
+        this.inflightFinds.set(cacheKey, pending);
+        try {
+          candidates = await pending;
+        } finally {
+          this.inflightFinds.delete(cacheKey);
+        }
       }
-      candidates = live.length > 0 ? live : this.corpus;
     } else {
       candidates = this.corpus;
     }
@@ -430,13 +494,28 @@ export class AgentSearchEngine {
     if (this.cache.has(url)) {
       return this.cache.get(url);
     }
-    const html = await this._loadHtml(url);
-    const parsed = sliceHtml(html, {
-      now: this.now(),
-      staleAfterDays: this.staleAfterDays,
-    });
-    this.cache.set(url, parsed);
-    return parsed;
+    if (this.inflightPages.has(url)) {
+      return this.inflightPages.get(url);
+    }
+    const pending = (async () => {
+      const html = await this._loadHtml(url);
+      const parsed = sliceHtml(html, {
+        now: this.now(),
+        staleAfterDays: this.staleAfterDays,
+      });
+      if (this.cache.size >= this.maxCacheEntries) {
+        const oldestKey = this.cache.keys().next().value;
+        this.cache.delete(oldestKey);
+      }
+      this.cache.set(url, parsed);
+      return parsed;
+    })();
+    this.inflightPages.set(url, pending);
+    try {
+      return await pending;
+    } finally {
+      this.inflightPages.delete(url);
+    }
   }
 
   /**

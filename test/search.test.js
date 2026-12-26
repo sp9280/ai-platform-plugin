@@ -134,3 +134,42 @@ test('HTTP server exposes /health, /find, /inspect, and /open', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('sliceHtml preserves list newlines and handles plain text fallback', () => {
+  const html = '<html><body><h1>Steps</h1><ul><li>First step</li><li>Second step</li></ul></body></html>';
+  const parsed = sliceHtml(html, { now: FIXED_NOW });
+  assert.match(parsed.slices[0].content, /- First step\n+- Second step/);
+
+  const plain = sliceHtml('Paragraph one.\n\nParagraph two.', { now: FIXED_NOW });
+  assert.equal(plain.slices.length, 2);
+  assert.equal(plain.slices[0].content, 'Paragraph one.');
+});
+
+test('AgentSearchEngine deduplicates concurrent inspect calls and demotes low-quality domains', async () => {
+  let fetchCount = 0;
+  const fetcher = async () => {
+    fetchCount += 1;
+    await new Promise((r) => setTimeout(r, 20));
+    return {
+      ok: true,
+      text: async () => '<html><body><h1>Schedule</h1><p>Saturday 9am</p></body></html>',
+    };
+  };
+  const engine = new AgentSearchEngine({
+    now: () => FIXED_NOW,
+    fetcher,
+    corpus: [
+      { url: 'https://pinterest.com/pin/123', title: 'Ferry schedule', source: 'pinterest.com', date: '2026-12-01' },
+      { url: 'https://docs.ferry.gov/schedule', title: 'Ferry schedule', source: 'docs.ferry.gov', date: '2026-12-01' },
+    ],
+  });
+  const found = await engine.find('ferry schedule', 'general', 'any');
+  assert.equal(found.results[0].url, 'https://docs.ferry.gov/schedule');
+
+  const [a, b] = await Promise.all([
+    engine.inspect('https://example.org/ferry', 'schedule'),
+    engine.inspect('https://example.org/ferry', 'schedule'),
+  ]);
+  assert.equal(fetchCount, 1);
+  assert.equal(a.outline[0].slice_id, b.outline[0].slice_id);
+});

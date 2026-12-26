@@ -55,8 +55,15 @@ export function decodeEntities(str = '') {
 }
 
 export function stripTags(html = '') {
-  return decodeEntities(html.replace(/<[^>]+>/g, ' '))
+  return decodeEntities(
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<li\b[^>]*>/gi, '\n- ')
+      .replace(/<\/(p|div|li|section|article|blockquote|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
     .replace(/[ \t\r\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -191,7 +198,7 @@ function extractBody(html) {
 
 function stripBoilerplate(html) {
   return html
-    .replace(/<(script|style|noscript|svg|canvas|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|noscript|svg|canvas|iframe|form|dialog|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<(nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
 }
 
@@ -202,6 +209,19 @@ function stripBoilerplate(html) {
 export function sliceHtml(html, options = {}) {
   const { now = Date.now(), staleAfterDays = 365 } = options;
   const raw = String(html ?? '');
+  if (raw.trim() && !/<[a-z][\s\S]*>/i.test(raw)) {
+    const chunks = raw.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean);
+    const slices = (chunks.length > 0 ? chunks : [raw.trim()]).slice(0, 30).map((chunk, i) => ({
+      slice_id: `s-${i + 1}`,
+      type: 'section',
+      title: `Section ${i + 1}`,
+      content: chunk.slice(0, 8000),
+      tokens: estimateTokens(chunk.slice(0, 8000)),
+      preview: clip(chunk, 140),
+    }));
+    const fullTokens = estimateTokens(raw);
+    return { title: '', date: null, warnings: [], full_page_tokens: fullTokens, visible_tokens: fullTokens, slices };
+  }
   const title = extractTitle(raw);
   const date = extractDate(raw);
   const rawVisibleText = stripTags(
