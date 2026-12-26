@@ -135,30 +135,68 @@ export async function duckDuckGoSearch({ query }, fetcher = globalThis.fetch, ti
 }
 
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
-  const url = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=8&namespace=0&format=json`;
+  const cleanQ = query.replace(/[^\w\s.'-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&srlimit=8&format=json`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetcher(url, {
       signal: controller.signal,
-      headers: { 'user-agent': 'AgentSearchEngine/0.2 (+https://github.com/sp9280/ai-platform-plugin)' },
+      headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
     });
     if (!res.ok) return [];
     const data = await res.json();
-    const titles = Array.isArray(data?.[1]) ? data[1] : [];
-    const descs = Array.isArray(data?.[2]) ? data[2] : [];
-    const urls = Array.isArray(data?.[3]) ? data[3] : [];
+    const hits = Array.isArray(data?.query?.search) ? data.query.search : [];
+    return hits.map((h) => ({
+      url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`,
+      title: String(h.title),
+      summary: String(h.snippet ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+      source: 'en.wikipedia.org',
+      date: h.timestamp ? String(h.timestamp).slice(0, 10) : null,
+      roles: ['general'],
+    }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
+  const cleanQ = query.replace(/\b(10-K|FY\d{4}|Form|Consolidated|Balance|Sheets|Statements|Financial|Position|millions|dollars|what|was|were|the|in|as|of|on|per|from|use|not|and|answer)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(cleanQ || query)}&forms=10-K`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, {
+      signal: controller.signal,
+      headers: { 'user-agent': 'ShipGuardSearch/0.2 (contact@example.com)' },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const hits = Array.isArray(data?.hits?.hits) ? data.hits.hits : [];
+    const sorted = [...hits].sort((a, b) => (a._source?.sequence ?? 99) - (b._source?.sequence ?? 99));
     const out = [];
-    for (let i = 0; i < urls.length; i += 1) {
-      if (!/^https?:\/\//i.test(urls[i] ?? '')) continue;
+    const seen = new Set();
+    for (const h of sorted) {
+      const id = String(h._id ?? '');
+      const [adsh, filename] = id.split(':');
+      const cik = h._source?.ciks?.[0];
+      if (!adsh || !filename || !cik) continue;
+      if (/^ex\d/i.test(filename)) continue;
+      const docUrl = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${adsh.replace(/-/g, '')}/${filename}`;
+      if (seen.has(docUrl)) continue;
+      seen.add(docUrl);
+      const name = h._source?.display_names?.[0] || filename;
       out.push({
-        url: urls[i],
-        title: titles[i] || urls[i],
-        summary: descs[i] || '',
-        source: 'en.wikipedia.org',
-        date: null,
-        roles: ['general'],
+        url: docUrl,
+        title: `${name} (${h._source?.form ?? '10-K'}, ${h._source?.period_ending ?? h._source?.file_date ?? ''})`,
+        summary: `SEC 10-K filing for period ending ${h._source?.period_ending ?? 'unknown'}`,
+        source: 'sec.gov',
+        date: h._source?.file_date ?? null,
+        roles: ['sales', 'engineering'],
       });
+      if (out.length >= 6) break;
     }
     return out;
   } catch {
@@ -465,14 +503,27 @@ export class AgentSearchEngine {
         candidates = await this.inflightFinds.get(cacheKey);
       } else {
         const pending = (async () => {
-          let live = await duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs);
-          if (live.length === 0) {
-            live = await duckDuckGoLiteSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+          const isSec = /\b(10-k|annual report|balance sheet|assets|goodwill|deferred tax|property,?\s*plant|fy20\d\d)\b/i.test(query);
+          const tasks = [
+            duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
+            wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs),
+          ];
+          if (isSec) {
+            tasks.unshift(secEdgarSearch({ query }, this.fetcher, this.fetchTimeoutMs));
           }
-          if (live.length === 0) {
-            live = await wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+          const batches = await Promise.all(tasks);
+          const merged = [];
+          const seen = new Set();
+          for (const batch of batches) {
+            for (const item of batch) {
+              if (!item?.url || seen.has(item.url)) continue;
+              seen.add(item.url);
+              merged.push(item);
+            }
           }
-          return live.length > 0 ? live : this.corpus;
+          if (merged.length > 0) return merged;
+          const lite = await duckDuckGoLiteSearch({ query }, this.fetcher, this.fetchTimeoutMs);
+          return lite.length > 0 ? lite : this.corpus;
         })();
         this.inflightFinds.set(cacheKey, pending);
         try {
@@ -514,7 +565,12 @@ export class AgentSearchEngine {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs);
     try {
-      const headers = { 'user-agent': 'AgentSearchEngine/0.2 (+https://github.com/sp9280/ai-platform-plugin)' };
+      const isSecOrWiki = /sec\.gov|wikipedia\.org/i.test(url);
+      const headers = {
+        'user-agent': isSecOrWiki
+          ? 'ShipGuardSearch/0.2 (contact@example.com)'
+          : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      };
       if (account?.cookie) headers.cookie = account.cookie;
       const res = await this.fetcher(url, {
         signal: controller.signal,
