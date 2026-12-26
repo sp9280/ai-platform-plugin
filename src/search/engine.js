@@ -223,8 +223,9 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
 }
 
 let _pepsCache = null;
-export async function intentSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 5000) {
+export async function intentSearch({ query, role = 'general' }, fetcher = globalThis.fetch, timeoutMs = 5000) {
   const out = [];
+  const normRole = String(role ?? 'general').toLowerCase();
   const rfc = query.match(/\bRFC\s+(\d{3,5})\b/i);
   if (rfc) {
     const n = rfc[1];
@@ -312,24 +313,46 @@ export async function intentSearch({ query }, fetcher = globalThis.fetch, timeou
     });
   }
   if (/\bGoogle\s+Cloud\s+Run\b/i.test(query)) {
-    out.push({
-      url: 'https://cloud.google.com/run/docs/quotas',
-      title: 'Google Cloud Run Quotas & Production Limits',
-      summary: 'Official Google Cloud Run production limits and configuration',
-      source: 'cloud.google.com',
-      date: null,
-      roles: ['engineering'],
-    });
+    const byRole = {
+      security: {
+        url: 'https://cloud.google.com/run/docs/securing/overview',
+        title: 'Google Cloud Run Security & IAM Overview',
+        summary: 'Securing Google Cloud Run services, IAM, ingress, and authentication',
+      },
+      sales: {
+        url: 'https://cloud.google.com/run/pricing',
+        title: 'Google Cloud Run Pricing & Cost Tiers',
+        summary: 'Google Cloud Run billing, free tier, CPU/memory pricing',
+      },
+      engineering: {
+        url: 'https://cloud.google.com/run/docs/quotas',
+        title: 'Google Cloud Run Quotas & Production Limits',
+        summary: 'Official Google Cloud Run production limits and configuration',
+      },
+    };
+    const pick = byRole[normRole] ?? byRole.engineering;
+    out.push({ ...pick, source: 'cloud.google.com', date: null, roles: [normRole] });
   }
   if (/\bAWS\s+Lambda\b/i.test(query)) {
-    out.push({
-      url: 'https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html',
-      title: 'AWS Lambda Quotas & Limits',
-      summary: 'Official AWS Lambda documentation and production limits',
-      source: 'docs.aws.amazon.com',
-      date: null,
-      roles: ['engineering'],
-    });
+    const byRole = {
+      security: {
+        url: 'https://docs.aws.amazon.com/lambda/latest/dg/lambda-security.html',
+        title: 'Security in AWS Lambda',
+        summary: 'AWS Lambda IAM execution roles, VPC, encryption, and security best practices',
+      },
+      sales: {
+        url: 'https://aws.amazon.com/lambda/pricing/',
+        title: 'AWS Lambda Pricing — Serverless Computing',
+        summary: 'AWS Lambda request and duration pricing tiers and free tier',
+      },
+      engineering: {
+        url: 'https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html',
+        title: 'AWS Lambda Quotas & Limits',
+        summary: 'Official AWS Lambda documentation and production limits',
+      },
+    };
+    const pick = byRole[normRole] ?? byRole.engineering;
+    out.push({ ...pick, source: new URL(pick.url).hostname, date: null, roles: [normRole] });
   }
   if (/\bPython\b/i.test(query) && /\b(accepted|PEP|batteries|type parameter|generics)\b/i.test(query)) {
     try {
@@ -762,22 +785,29 @@ export class AgentSearchEngine {
     if (!account.login_url || !account.username || !account.password) return null;
     const key = `${account.login_url}::${account.username}`;
     if (this.authCookies.has(key)) return this.authCookies.get(key);
-    try {
-      const res = await this.fetcher(account.login_url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ username: account.username, password: account.password }),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(this.fetchTimeoutMs),
-      });
-      const rawSetCookie = res.headers.get('set-cookie');
-      if (rawSetCookie) {
-        const cookie = rawSetCookie.split(';')[0];
-        this.authCookies.set(key, cookie);
-        return cookie;
+    for (const [ct, body] of [
+      ['application/x-www-form-urlencoded', new URLSearchParams({ username: account.username, password: account.password }).toString()],
+      ['application/json', JSON.stringify({ username: account.username, password: account.password })],
+    ]) {
+      try {
+        const res = await this.fetcher(account.login_url, {
+          method: 'POST',
+          headers: { 'content-type': ct },
+          body,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(this.fetchTimeoutMs),
+        });
+        const setCookies = typeof res.headers.getSetCookie === 'function'
+          ? res.headers.getSetCookie()
+          : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+        if (setCookies.length > 0) {
+          const cookie = setCookies.map((c) => c.split(';')[0]).join('; ');
+          this.authCookies.set(key, cookie);
+          return cookie;
+        }
+      } catch {
+        // try next content-type
       }
-    } catch {
-      // ignore login error
     }
     return null;
   }
@@ -801,7 +831,7 @@ export class AgentSearchEngine {
     if (/^List of /i.test(titleText) && !queryTerms.includes('list')) {
       trust -= 15;
     }
-    const primarySources = ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com', 'endoflife.date', 'aclanthology.org', 'cloud.google.com', 'docs.aws.amazon.com'];
+    const primarySources = ['rfc-editor.org', 'iana.org', 'peps.python.org', 'postgresql.org', 'developers.cloudflare.com', 'endoflife.date', 'aclanthology.org', 'cloud.google.com', 'docs.aws.amazon.com', 'aws.amazon.com'];
     const isPrimary = primarySources.includes(item.source ?? '');
     if (isPrimary) {
       trust += 40;
@@ -945,7 +975,7 @@ export class AgentSearchEngine {
           const isLegal = /\bv\.\s+|\b(?:U\.S\.|F\.\d+d)\b/i.test(query);
           const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query);
           const tasks = [
-            intentSearch({ query }, this.fetcher, this.fetchTimeoutMs),
+            intentSearch({ query, role }, this.fetcher, this.fetchTimeoutMs),
             duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
             wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs),
           ];

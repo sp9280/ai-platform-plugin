@@ -243,6 +243,29 @@ function stripBoilerplate(html) {
 export function sliceHtml(html, options = {}) {
   const { now = Date.now(), staleAfterDays = 365 } = options;
   const raw = String(html ?? '');
+  if (raw.trim().startsWith('[') && raw.trim().endsWith(']')) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0 && typeof arr[0] === 'object') {
+        const keys = Object.keys(arr[0]).filter((k) => arr[0][k] !== null && typeof arr[0][k] !== 'object').slice(0, 6);
+        if (keys.length > 0) {
+          const header = `| ${keys.join(' | ')} |`;
+          const sep = `| ${keys.map(() => '---').join(' | ')} |`;
+          const bodyRows = arr.slice(0, 25).map((row) => `| ${keys.map((k) => String(row[k] ?? '')).join(' | ')} |`);
+          const md = [header, sep, ...bodyRows].join('\n');
+          const tokens = estimateTokens(md);
+          return {
+            title: 'JSON Table',
+            date: arr[0]?.releaseDate ?? null,
+            warnings: [],
+            full_page_tokens: estimateTokens(raw),
+            visible_tokens: tokens,
+            slices: [{ slice_id: 's-1', kind: 'table', title: 'Release Cycles & Dates', content: md, tokens, preview: clip(md, 140) }],
+          };
+        }
+      }
+    } catch { /* fall through to plain text */ }
+  }
   if (raw.trim() && !/<[a-z][\s\S]*>/i.test(raw)) {
     const chunks = raw.split(/\n{2,}/).map((c) => c.trim()).filter(Boolean);
     const slices = (chunks.length > 0 ? chunks : [raw.trim()]).slice(0, 30).map((chunk, i) => ({
