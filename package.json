@@ -10,7 +10,8 @@
   "scripts": {
     "test": "node --test",
     "mcp": "node src/mcp-server.js",
-    "demo": "node src/cli.js models"
+    "demo": "node src/cli.js models",
+    "benchmark": "node src/search/benchmark.js"
   },
   "keywords": [
     "ai-platform",
