@@ -41,6 +41,8 @@ const LOW_QUALITY_DOMAINS = [
 
 function tokenize(str = '') {
   return String(str)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9\s_-]/g, ' ')
     .split(/\s+/)
@@ -49,7 +51,10 @@ function tokenize(str = '') {
 
 function scoreOverlap(terms, text) {
   if (terms.length === 0) return 0;
-  const hay = String(text ?? '').toLowerCase();
+  const hay = String(text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
   let hits = 0;
   for (const term of terms) {
     const stem = term.length > 3 && term.endsWith('s') ? term.slice(0, -1) : term;
@@ -136,8 +141,80 @@ export async function duckDuckGoSearch({ query }, fetcher = globalThis.fetch, ti
   }
 }
 
+export async function wikisourceSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
+  // Extract case name like "Brown v. Board of Education" or "Gideon v. Wainwright"
+  const caseMatch = query.match(/([A-Z][A-Za-z.\s'&-]{1,40}\bv\.\s+[A-Z][A-Za-z.\s'&-]{1,45}?)(?=,|\d+\s+(?:U\.S\.|F\.)|\(|$)/);
+  const qStr = (caseMatch ? caseMatch[1] : query).trim();
+  const url = `https://en.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(qStr)}&srlimit=5&format=json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, {
+      signal: controller.signal,
+      headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const hits = Array.isArray(data?.query?.search) ? data.query.search : [];
+    return hits.map((h) => ({
+      url: `https://en.wikisource.org/wiki/${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`,
+      title: String(h.title),
+      summary: String(h.snippet ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+      source: 'en.wikisource.org',
+      date: null,
+      roles: ['general'],
+    }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const EOL_PRODUCTS = {
+  django: 'django',
+  ruby: 'ruby',
+  sqlite: 'sqlite',
+  go: 'go',
+  python: 'python',
+  nodejs: 'nodejs',
+};
+
+export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 5000) {
+  const m = query.toLowerCase().match(/\b(django|ruby|sqlite|go|python|nodejs)\b/);
+  if (!m) return [];
+  const product = EOL_PRODUCTS[m[1]];
+  const url = `https://endoflife.date/api/${product}.json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetcher(url, { signal: controller.signal, headers: { 'user-agent': 'ShipGuardSearch/0.3' } });
+    if (!res.ok) return [];
+    const cycles = await res.json();
+    if (!Array.isArray(cycles)) return [];
+    const out = [];
+    for (const c of cycles.slice(0, 6)) {
+      if (c.link && /^https?:\/\//i.test(c.link)) {
+        out.push({
+          url: c.link,
+          title: `${product} ${c.cycle} release (${c.releaseDate ?? ''}${c.lts ? ', LTS' : ''})`,
+          summary: `Cycle ${c.cycle}, latest ${c.latest ?? ''}, released ${c.releaseDate ?? ''}, EOL ${c.eol ?? ''}`,
+          source: new URL(c.link).hostname,
+          date: c.releaseDate ?? null,
+          roles: ['engineering'],
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let _wikiGate = Promise.resolve();
-const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase)\b/gi;
+const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|longest|located|entirely|within|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
 
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
   const cleanQ = query.replace(/['’]s\b/gi, '').replace(/[^\w\s.-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -199,19 +276,34 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
     .split(' ')
     .filter((w) => w.length >= 2 && !/^20\d{2}$/.test(w))
     .slice(0, 2);
-  const edgarQ = [...companyWords, ...(yearMatch ? [yearMatch[1]] : [])].join(' ') || query;
-  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(edgarQ)}&forms=10-K`;
+  const edgarQ = companyWords.join(' ') || query;
+  const dateParams = yearMatch
+    ? `&dateRange=custom&startdt=${yearMatch[1]}-01-01&enddt=${Number(yearMatch[1]) + 1}-06-30`
+    : '';
+  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(edgarQ)}&forms=10-K${dateParams}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetcher(url, {
       signal: controller.signal,
-      headers: { 'user-agent': 'ShipGuardSearch/0.2 (contact@example.com)' },
+      headers: { 'user-agent': 'ShipGuardSearch/0.3 (contact@example.com)' },
     });
     if (!res.ok) return [];
     const data = await res.json();
     const hits = Array.isArray(data?.hits?.hits) ? data.hits.hits : [];
-    const sorted = [...hits].sort((a, b) => (a._source?.sequence ?? 99) - (b._source?.sequence ?? 99));
+    const targetCompany = (companyWords[0] || '').toLowerCase();
+    const targetYear = yearMatch ? yearMatch[1] : '';
+    const sorted = [...hits].sort((a, b) => {
+      const aName = String(a._source?.display_names?.[0] ?? '').toLowerCase();
+      const bName = String(b._source?.display_names?.[0] ?? '').toLowerCase();
+      const aNameHit = targetCompany && aName.includes(targetCompany) ? 0 : 1;
+      const bNameHit = targetCompany && bName.includes(targetCompany) ? 0 : 1;
+      if (aNameHit !== bNameHit) return aNameHit - bNameHit;
+      const aYearHit = targetYear && String(a._source?.period_ending ?? '').startsWith(targetYear) ? 0 : 1;
+      const bYearHit = targetYear && String(b._source?.period_ending ?? '').startsWith(targetYear) ? 0 : 1;
+      if (aYearHit !== bYearHit) return aYearHit - bYearHit;
+      return (a._source?.sequence ?? 99) - (b._source?.sequence ?? 99);
+    });
     const out = [];
     const seen = new Set();
     for (const h of sorted) {
@@ -450,6 +542,9 @@ export class AgentSearchEngine {
     if (LOW_QUALITY_DOMAINS.some((d) => item.url.includes(d) || (item.source ?? '').includes(d))) {
       trust -= 30;
     }
+    if (/\/(login|signin|signup|register)\b/i.test(item.url) && !queryTerms.includes('login')) {
+      trust -= 45;
+    }
 
     const spamHit = SPAM_PATTERNS.some((re) => re.test(text));
     if (spamHit) trust -= 35;
@@ -575,13 +670,15 @@ export class AgentSearchEngine {
       } else {
         const pending = (async () => {
           const isSec = /\b(10-k|annual report|balance sheet|assets|goodwill|deferred tax|property,?\s*plant|fy20\d\d)\b/i.test(query);
+          const isLegal = /\bv\.\s+|\b(?:U\.S\.|F\.\d+d)\b/i.test(query);
+          const isEol = /\b(django|ruby|sqlite|go|python|nodejs)\b/i.test(query);
           const tasks = [
             duckDuckGoSearch({ query }, this.fetcher, this.fetchTimeoutMs),
             wikipediaSearch({ query }, this.fetcher, this.fetchTimeoutMs),
           ];
-          if (isSec) {
-            tasks.unshift(secEdgarSearch({ query }, this.fetcher, this.fetchTimeoutMs));
-          }
+          if (isSec) tasks.unshift(secEdgarSearch({ query }, this.fetcher, this.fetchTimeoutMs));
+          if (isLegal) tasks.unshift(wikisourceSearch({ query }, this.fetcher, this.fetchTimeoutMs));
+          if (isEol) tasks.unshift(endoflifeSearch({ query }, this.fetcher, this.fetchTimeoutMs));
           const batches = await Promise.all(tasks);
           const merged = [];
           const seen = new Set();
@@ -636,10 +733,10 @@ export class AgentSearchEngine {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs);
     try {
-      const isSecOrWiki = /sec\.gov|wikipedia\.org/i.test(url);
+      const isSecOrWiki = /sec\.gov|wikipedia\.org|wikisource\.org/i.test(url);
       const headers = {
         'user-agent': isSecOrWiki
-          ? 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)'
+          ? 'ShipGuardSearch/0.3 (contact@example.com)'
           : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       };
       const cookie = await this._resolveCookie(account);
@@ -725,8 +822,8 @@ export class AgentSearchEngine {
       .sort((a, b) => b._rel - a._rel)
       .map(({ _rel, ...rest }) => rest);
 
-    const trimmedOutline = outline.slice(0, 200);
-    while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 56000) {
+    const trimmedOutline = outline.slice(0, 30);
+    while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 48000) {
       trimmedOutline.pop();
     }
 

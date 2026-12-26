@@ -311,11 +311,11 @@ export function sliceHtml(html, options = {}) {
   const flushSection = () => {
     const text = currentLines.join('\n\n').trim();
     if (!text) return;
-    // Chunk very large sections (> 4000 chars) so inspect/open stay focused and under limits
-    for (let pos = 0, part = 1; pos < text.length; pos += 4000, part += 1) {
-      const chunk = text.slice(pos, pos + 4000);
+    // Chunk very large sections (> 1200 chars) so inspect/open stay focused and token-efficient
+    for (let pos = 0, part = 1; pos < text.length; pos += 1200, part += 1) {
+      const chunk = text.slice(pos, pos + 1200);
       const firstLine = chunk.split(/\n/)[0]?.trim().slice(0, 60);
-      const secTitle = pos === 0 && text.length <= 4000
+      const secTitle = pos === 0 && text.length <= 1200
         ? currentHeading
         : `${currentHeading} (part ${part}${firstLine ? ': ' + firstLine : ''})`;
       slices.push({
