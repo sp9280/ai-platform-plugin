@@ -9,3 +9,5 @@
 - [x] Make `guard.py` universal (Antigravity, Claude Code, Cursor, generic/future payloads)
 - [x] Add `project_brief` and `find_symbol` productivity tools to `core.py` and `mcp_server.py`
 - [x] Add universal `scripts/shipguard.py` CLI + `adapter` config generator and `docs/21-UNIVERSAL.md`
+- [x] Deepen security detection (OpenAI/Anthropic/Slack/Stripe/JWT/DB URLs, Shannon entropy, sensitive file targets, Windows/infra command policies)
+- [x] Add `code_health` MCP/CLI tool, git branch & entrypoint detection in `project_brief`, and `.env` gitignore check in `ship_check`

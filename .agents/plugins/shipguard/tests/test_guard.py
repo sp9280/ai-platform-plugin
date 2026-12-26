@@ -27,6 +27,9 @@ class GuardTests(unittest.TestCase):
 
         ge = decide({"tool": "shell", "input": {"cmd": "ls -la"}})
         self.assertEqual(ge["decision"], "ask")
+    def test_sensitive_target_file_forces_approval(self):
+        r = decide({"toolCall": {"name": "write_to_file", "args": {"TargetFile": ".env.production", "CodeContent": "PORT=3000"}}})
+        self.assertEqual(r["decision"], "force_ask")
 
 if __name__ == "__main__":
     unittest.main()

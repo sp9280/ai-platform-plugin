@@ -21,6 +21,7 @@ TOOLS = {
     "repo_tree": (lambda p, _a: core.tree(p), "List project files", PATH_SCHEMA),
     "import_graph": (lambda p, _a: core.graph(p), "Mermaid graph of imports", PATH_SCHEMA),
     "find_symbol": (lambda p, a: core.find_symbol(p, a.get("query", "")), "Search symbol definitions and code", SYMBOL_SCHEMA),
+    "code_health": (lambda p, _a: core.code_health(p), "Report largest code files, total LOC, and TODO/FIXME markers", PATH_SCHEMA),
     "secret_scan": (lambda p, _a: core.scan(p), "Scan files for secrets", PATH_SCHEMA),
     "ship_check": (lambda p, _a: core.ship_check(p), "Submission readiness checklist", PATH_SCHEMA),
     "audit_log": (lambda p, _a: core.read_audit_log(p), "Show recent denied and force_ask hook events", PATH_SCHEMA),

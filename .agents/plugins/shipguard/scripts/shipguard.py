@@ -41,7 +41,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="shipguard", description="Universal AI agent safety & productivity CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    for name in ("brief", "tree", "graph", "scan", "check"):
+    for name in ("brief", "tree", "graph", "health", "scan", "check"):
         p = sub.add_parser(name)
         p.add_argument("path", nargs="?", default=".")
 
@@ -63,6 +63,8 @@ def main(argv=None):
         print(core.tree(os.path.abspath(args.path)))
     elif args.cmd == "graph":
         print(core.graph(os.path.abspath(args.path)))
+    elif args.cmd == "health":
+        print(core.code_health(os.path.abspath(args.path)))
     elif args.cmd == "scan":
         print(core.scan(os.path.abspath(args.path)))
     elif args.cmd == "check":

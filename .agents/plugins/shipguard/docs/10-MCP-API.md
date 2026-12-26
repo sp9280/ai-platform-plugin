@@ -7,6 +7,7 @@ All tools take `{"path": "<absolute project root>"}` and return text.
 | repo_tree | `path` | Relative file paths |
 | import_graph | `path` | Mermaid `graph LR` |
 | find_symbol | `path`, `query` | Symbol definitions / code matches |
+| code_health | `path` | Largest files, total LOC, `TODO`/`FIXME` markers |
 | secret_scan | `path` | `file:line kind`, never the value |
 | ship_check | `path` | PASS/FAIL lines |
 | audit_log | `path` | Recent `deny` and `force_ask` hook events |

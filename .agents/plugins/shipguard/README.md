@@ -6,9 +6,9 @@ A universal, zero-dependency plugin that boosts AI agent productivity and gates 
 In a hackathon the agent writes code and runs commands fast. One committed key or forced push can cost hours, and agents waste turns orienting themselves in unfamiliar repos.
 
 ## Features
-- **Universal Hook (`scripts/guard.py`)**: auto-detects Antigravity, Claude Code, Cursor, and generic/future agent payloads; denies secrets and destructive commands, forces approval for risky ones, and logs `deny`/`force_ask` events to `audit_log.jsonl`.
-- **Universal MCP Server (`scripts/mcp_server.py`)**: `project_brief`, `repo_tree`, `import_graph`, `find_symbol`, `secret_scan`, `ship_check`, `audit_log`.
-- **Universal CLI (`scripts/shipguard.py`)**: `brief`, `search`, `tree`, `graph`, `scan`, `check`, `audit`, and `adapter <agent>` for shell-only or future agents.
+- **Universal Hook (`scripts/guard.py`)**: auto-detects Antigravity, Claude Code, Cursor, and generic/future agent payloads; denies secrets (pattern + entropy) and destructive commands, forces approval for risky commands and sensitive file targets (`.env*`, `.pem`, `.key`), and logs `deny`/`force_ask` events to `audit_log.jsonl`.
+- **Universal MCP Server (`scripts/mcp_server.py`)**: `project_brief`, `repo_tree`, `import_graph`, `find_symbol`, `code_health`, `secret_scan`, `ship_check`, `audit_log`.
+- **Universal CLI (`scripts/shipguard.py`)**: `brief`, `search`, `tree`, `graph`, `health`, `scan`, `check`, `audit`, and `adapter <agent>` for shell-only or future agents.
 - **Agent Instructions**: 6 `SKILL.md` workflows, 1 `reviewer` subagent, and `rules/AGENTS.md`.
 
 ## Quick start
