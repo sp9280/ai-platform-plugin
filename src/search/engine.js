@@ -483,7 +483,7 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
 }
 
 let _wikiGate = Promise.resolve();
-const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|located|entirely|within|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
+const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|located|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
 
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
   const cleanQ = query.replace(/['’]s\b/gi, '').replace(/[^\w\s.-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -589,7 +589,7 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
                 seen.add(hh.url);
                 hh.intentMatch = true;
                 hh.summary = `${hh.summary} (Related to ${topTitle})`.trim();
-                hits.unshift(hh);
+                hits.splice(Math.min(1, hits.length), 0, hh);
               }
             }
           }
