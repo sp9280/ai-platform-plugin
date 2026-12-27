@@ -264,32 +264,14 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
       roles: ['engineering'],
       intentMatch: true,
     });
-  } else if (product === 'go') {
-    out.push({
-      url: 'https://go.dev/doc/devel/release',
-      title: 'Release History — The Go Programming Language',
-      summary: 'Official Go stable feature series releases and dates',
-      source: 'go.dev',
-      date: null,
-      roles: ['engineering'],
-      intentMatch: true,
-    });
+  } else if (product === 'go' || product === 'django') {
+    // Prefer endoflife.date structured table for Go and Django (single clean table with all cycles + lts)
   } else if (product === 'ruby') {
     out.push({
       url: 'https://www.ruby-lang.org/en/downloads/releases/',
       title: 'Ruby Releases — Official Ruby Release Dates',
       summary: 'Official Ruby 3.x and 4.x stable series release versions and dates',
       source: 'ruby-lang.org',
-      date: null,
-      roles: ['engineering'],
-      intentMatch: true,
-    });
-  } else if (product === 'django') {
-    out.push({
-      url: 'https://docs.djangoproject.com/en/dev/releases/',
-      title: 'Release notes — Django Documentation',
-      summary: 'Official Django release series, LTS versions, and release dates',
-      source: 'docs.djangoproject.com',
       date: null,
       roles: ['engineering'],
       intentMatch: true,
@@ -309,6 +291,7 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
       summary: `${product} official release cycles, initial release dates, LTS series, and latest versions`,
       source: 'endoflife.date',
       date: cycles[0]?.releaseDate ?? null,
+      intentMatch: product === 'go' || product === 'django',
       roles: ['engineering'],
     });
     for (const c of cycles.slice(0, 5)) {
@@ -652,36 +635,6 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
                 hh.intentMatch = true;
                 hh.summary = `${hh.summary} (Related to ${topTitle})`.trim();
                 hits.splice(Math.min(1, hits.length), 0, hh);
-              }
-            }
-          }
-          // Also pull person-like WikiLinks directly from section 0 of primaryHit
-          const linksUrl = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(topTitle)}&prop=links&section=0&format=json`;
-          const linksRes = await fetcher(linksUrl, {
-            signal: AbortSignal.timeout(timeoutMs),
-            headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
-          });
-          if (linksRes.ok) {
-            const linksData = await linksRes.json();
-            const secLinks = (linksData?.parse?.links ?? []).filter((l) => l.ns === 0).map((l) => String(l['*'] ?? ''));
-            const personLike = secLinks.filter((t) =>
-              /^(?:[A-Z]\.\s*){0,2}[A-Z][a-zA-ZÀ-ÿ.-]+(?:\s+(?:[A-Z]\.|de|von|van|la|du|[A-Z][a-zA-ZÀ-ÿ.-]+)){1,2}$/.test(t) &&
-              !/\b(World|War|Prize|Medicine|Physics|Chemistry|Peace|States|University|History|Museum|Tower|Bridge|Observatory|Telescope|River|Columbia|Canada|France|Britain|Kingdom|Red Cross|Allies|United)\b/i.test(t) &&
-              t !== topTitle
-            );
-            for (const pt of personLike.slice(0, 5)) {
-              const u = `https://en.wikipedia.org/wiki/${encodeURIComponent(pt.replace(/ /g, '_'))}`;
-              if (!seen.has(u)) {
-                seen.add(u);
-                hits.splice(Math.min(1, hits.length), 0, {
-                  url: u,
-                  title: pt,
-                  summary: `${pt} (linked from ${topTitle})`,
-                  source: 'en.wikipedia.org',
-                  date: null,
-                  intentMatch: true,
-                  roles: ['general'],
-                });
               }
             }
           }
@@ -1435,7 +1388,9 @@ export class AgentSearchEngine {
       for (const txt of sliceTexts) {
         if (txt.includes(term) || (stem !== term && txt.includes(stem))) df += 1;
       }
-      return { term, stem, idf: Math.log(1 + nSlices / (1 + df)) };
+      let idf = Math.log(1 + nSlices / (1 + df));
+      if (term.includes('_') || (df > 0 && df <= 3)) idf *= 2.5;
+      return { term, stem, idf };
     });
     const totalWeight = termWeights.reduce((sum, w) => sum + w.idf, 0) || 1;
     const weightedOverlap = (hay) => {
