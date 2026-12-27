@@ -1255,7 +1255,7 @@ export class AgentSearchEngine {
     const ranked = candidates
       .map((item) => this._scoreCandidate(item, queryTerms, role, maxAgeDays))
       .sort((a, b) => b._rankScore - a._rankScore)
-      .slice(0, 10)
+      .slice(0, candidates.some((c) => c.intentMatch) ? 5 : 8)
       .map(({ _rankScore, ...rest }) => rest);
 
     const result = {
@@ -1277,7 +1277,7 @@ export class AgentSearchEngine {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.fetchTimeoutMs);
+    const timer = setTimeout(() => controller.abort(), Math.max(this.fetchTimeoutMs, 15000));
     try {
       const isSecOrWiki = /sec\.gov|wikipedia\.org|wikisource\.org/i.test(url);
       const headers = {
@@ -1428,7 +1428,7 @@ export class AgentSearchEngine {
       .sort((a, b) => b._rel - a._rel)
       .map(({ _rel, ...rest }) => rest);
 
-    const trimmedOutline = outline.slice(0, 150);
+    const trimmedOutline = outline.slice(0, 25);
     while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 48000) {
       trimmedOutline.pop();
     }
