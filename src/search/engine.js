@@ -946,7 +946,9 @@ export class AgentSearchEngine {
     if (this.authCookies.has(key)) return this.authCookies.get(key);
     let initCookie = '';
     let postUrl = account.login_url;
-    const formFields = { username: account.username, email: account.username, password: account.password };
+    const formFields = {};
+    let hasUserField = false;
+    let hasPassField = false;
     try {
       const getRes = await this.fetcher(account.login_url, {
         headers: { 'user-agent': 'AgentSearchEngine/0.2' },
@@ -971,13 +973,15 @@ export class AgentSearchEngine {
         if (nm) formFields[nm] = val;
       }
       const userField = loginHtml.match(/<input[^>]+name=["']([^"']*(?:user|email|login)[^"']*)["']/i)?.[1];
-      if (userField) formFields[userField] = account.username;
+      if (userField) { formFields[userField] = account.username; hasUserField = true; }
       const passField = loginHtml.match(/<input[^>]+type=["']password["'][^>]+name=["']([^"']+)["']/i)?.[1];
-      if (passField) formFields[passField] = account.password;
+      if (passField) { formFields[passField] = account.password; hasPassField = true; }
     } catch { /* ignore pre-fetch errors */ }
+    if (!hasUserField) formFields.username = account.username;
+    if (!hasPassField) formFields.password = account.password;
     for (const [ct, body] of [
       ['application/x-www-form-urlencoded', new URLSearchParams(formFields).toString()],
-      ['application/json', JSON.stringify({ username: account.username, email: account.username, password: account.password })],
+      ['application/json', JSON.stringify({ username: account.username, password: account.password })],
     ]) {
       try {
         const headers = { 'content-type': ct };
@@ -1384,7 +1388,7 @@ export class AgentSearchEngine {
       .sort((a, b) => b._rel - a._rel)
       .map(({ _rel, ...rest }) => rest);
 
-    const trimmedOutline = outline.slice(0, 60);
+    const trimmedOutline = outline.slice(0, 150);
     while (trimmedOutline.length > 1 && Buffer.byteLength(JSON.stringify(trimmedOutline)) > 48000) {
       trimmedOutline.pop();
     }
