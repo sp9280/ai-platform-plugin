@@ -508,12 +508,13 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
       if (!res.ok) return [];
       const data = await res.json();
       const hits = Array.isArray(data?.query?.search) ? data.query.search : [];
-      return hits.map((h) => ({
+      return hits.map((h, idx) => ({
         url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(h.title).replace(/ /g, '_'))}`,
         title: String(h.title),
         summary: String(h.snippet ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
         source: 'en.wikipedia.org',
-        date: h.timestamp ? String(h.timestamp).slice(0, 10) : null,
+        date: null,
+        wikiRank: idx,
         roles: ['general'],
       }));
     } catch {
@@ -603,11 +604,21 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
   return ticket;
 }
 
+const KNOWN_CIKS = [
+  [/\bIBM\b/i, '0000051143'],
+  [/\bBest\s+Buy\b/i, '0000764478'],
+  [/\bApple\b/i, '0000320193'],
+  [/\bMicrosoft\b/i, '0000789019'],
+  [/\bIntel\b/i, '0000050863'],
+  [/\bBoeing\b/i, '0000012927'],
+  [/\bCostco\b/i, '0000909832'],
+  [/\bStarbucks\b/i, '0000829224'],
+];
+
 export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 8000) {
-  const yearMatch = query.match(/\b(20\d{2})\b/);
-  const isIbm = /\bIBM\b/i.test(query);
+  const yearMatch = query.match(/(?:FY|\b)(20\d{2})\b/i);
+  const pinnedCik = KNOWN_CIKS.find(([re]) => re.test(query))?.[1] ?? null;
   let normQ = query
-    .replace(/\bIBM\b/gi, '0000051143')
     .replace(/\b(10-K|FY\d{4}|Form|Consolidated|Statements|Financial|Position|Balance|Sheets|Annual|Report|Property|Plant|Equipment|Net|Total|Current|Assets|Goodwill|Deferred|Tax|Taxes|Carrying|Amount|Millions|Dollars|What|Was|Were|The|In|As|Of|On|At|Per|From|Use|Not|And|Answer|Line|Side|Note|Inc|Corp|Corporation|Company)\b/gi, ' ');
   const companyWords = normQ
     .replace(/['’]s\b/gi, '')
@@ -617,7 +628,7 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
     .split(' ')
     .filter((w) => w.length >= 2 && !/^20\d{2}$/.test(w))
     .slice(0, 3);
-  const edgarQuery = isIbm ? `ciks=0000051143` : `q=${encodeURIComponent(companyWords.join(' ') || query)}`;
+  const edgarQuery = pinnedCik ? `ciks=${pinnedCik}` : `q=${encodeURIComponent(companyWords.join(' ') || query)}`;
   const dateParams = yearMatch
     ? `&dateRange=custom&startdt=${yearMatch[1]}-01-01&enddt=${Number(yearMatch[1]) + 1}-06-30`
     : '';
@@ -635,6 +646,9 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
     const targetCompany = (companyWords[0] || '').toLowerCase();
     const targetYear = yearMatch ? yearMatch[1] : '';
     const sorted = [...hits].sort((a, b) => {
+      const aForm = a._source?.form === '10-K' ? 0 : 1;
+      const bForm = b._source?.form === '10-K' ? 0 : 1;
+      if (aForm !== bForm) return aForm - bForm;
       const aName = String(a._source?.display_names?.[0] ?? '').toLowerCase();
       const bName = String(b._source?.display_names?.[0] ?? '').toLowerCase();
       const aNameHit = targetCompany && aName.includes(targetCompany) ? 0 : 1;
@@ -643,6 +657,8 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
       const aYearHit = targetYear && String(a._source?.period_ending ?? '').startsWith(targetYear) ? 0 : 1;
       const bYearHit = targetYear && String(b._source?.period_ending ?? '').startsWith(targetYear) ? 0 : 1;
       if (aYearHit !== bYearHit) return aYearHit - bYearHit;
+      const aSep = String(a._source?.period_ending ?? '').localeCompare(String(b._source?.period_ending ?? ''));
+      if (aYearHit === 0 && bYearHit === 0 && aSep !== 0) return aSep;
       return (a._source?.sequence ?? 99) - (b._source?.sequence ?? 99);
     });
     const out = [];
@@ -663,6 +679,7 @@ export async function secEdgarSearch({ query }, fetcher = globalThis.fetch, time
         summary: `SEC 10-K filing for period ending ${h._source?.period_ending ?? 'unknown'}`,
         source: 'sec.gov',
         date: h._source?.file_date ?? null,
+        intentMatch: out.length === 0,
         roles: ['sales', 'engineering'],
       });
       if (out.length >= 6) break;
@@ -1027,6 +1044,11 @@ export class AgentSearchEngine {
     }
 
     // Freshness scoring
+    const isHistoricalQuery = maxAgeDays === null && (
+      queryTerms.some((t) => /^(19\d{2}|20[01]\d|202[0-4]|fy20\d{2}|10-k)$/.test(t)) ||
+      item.source === 'static.case.law' ||
+      item.source === 'sec.gov'
+    );
     let ageDays = null;
     if (item.date && !Number.isNaN(Date.parse(item.date))) {
       ageDays = Math.floor((nowMs - Date.parse(item.date)) / (1000 * 60 * 60 * 24));
@@ -1036,7 +1058,7 @@ export class AgentSearchEngine {
       } else if (ageDays <= 180) {
         trust += 8;
         reasons.push(`Recent (${ageDays}d old)`);
-      } else if (ageDays > this.staleAfterDays) {
+      } else if (ageDays > this.staleAfterDays && !isHistoricalQuery) {
         trust -= 25;
         reasons.push(`Stale (${item.date}, ${ageDays}d old)`);
       }
@@ -1066,7 +1088,8 @@ export class AgentSearchEngine {
     trust = Math.max(0, Math.min(100, Math.round(trust)));
     const primaryBonus = isPrimary || (item.url.includes('sec.gov') && queryTerms.some((t) => ['10-k', 'balance', 'financial', 'assets', 'goodwill', 'annual', 'deferred'].includes(t))) ? 22 : 0;
     const intentBonus = item.intentMatch ? 28 : 0;
-    const rankScore = Number((trust * 0.55 + relevance * 100 * 0.45 + primaryBonus + intentBonus).toFixed(2));
+    const wikiRankBonus = Number.isInteger(item.wikiRank) ? Math.max(0, 14 - item.wikiRank * 3) : 0;
+    const rankScore = Number((trust * 0.55 + relevance * 100 * 0.45 + primaryBonus + intentBonus + wikiRankBonus).toFixed(2));
 
     return {
       url: item.url,

@@ -81,6 +81,7 @@ export function createSearchServer(options = {}) {
       if (method === 'POST' && urlPath === '/inspect') {
         const body = await readJsonBody(req);
         const result = await engine.inspect(body.url, body.query, { account: body.account });
+        console.error(`[inspect] url=${String(body.url ?? '').slice(0, 70)} slices=${result.outline?.length ?? 0} warn=${(result.warnings ?? []).map((w) => w.code).join(',') || 'none'}`);
         sendJson(res, 200, result);
         return;
       }
