@@ -1420,10 +1420,13 @@ export class AgentSearchEngine {
         const typeBoost = queryTerms.includes(kind) ? 0.12 : (wantsTable && kind === 'table' ? 0.22 : 0);
         const wantsBalance = /\b(balance\s+sheet|financial\s+position|total\s+assets|goodwill|deferred\s+tax|property,?\s*plant)\b/i.test(query);
         const isRealBalanceTable = kind === 'table' && /\btotal\s+assets\b/i.test(s.content) && /\b(current\s+assets|total\s+liabilities|stockholders|shareholders)\b/i.test(s.content);
-        const isStandingsOrMedalTable = kind === 'table' && /\b(final\s+standings|medal\s+table)\b/i.test(s.title) && /\b(standings|medal)\b/i.test(query);
+        const isStandingsOrMedalTable = kind === 'table' && (
+          /\b(final\s+standings|tournament\s+ranking|medal\s+table)\b/i.test(s.title) ||
+          (/\bPld\b/.test(s.content) && /\bGF\b/.test(s.content) && /\bPts\b/.test(s.content))
+        ) && /\b(standings|medal|goals|round)\b/i.test(query);
         const balanceBoost = (wantsBalance
           ? (isRealBalanceTable ? 0.9 : ((/\b(balance\s+sheet|financial\s+position)\b/i.test(s.title) || /\btotal\s+assets\b/i.test(s.content)) ? 0.35 : 0))
-          : 0) + (isStandingsOrMedalTable ? 0.85 : 0);
+          : 0) + (isStandingsOrMedalTable ? 0.9 : 0);
         const normBody = `${s.title} ${s.content}`.toLowerCase();
         const phrases = [];
         for (let i = 0; i < queryTerms.length - 1; i += 1) {
@@ -1431,7 +1434,7 @@ export class AgentSearchEngine {
         }
         const phraseHits = phrases.filter((ph) => normBody.includes(ph)).length;
         const phraseBoost = phrases.length > 0 ? Math.min(0.3, (phraseHits / phrases.length) * 0.45) : 0;
-        const isToc = /\b(table\s+of\s+contents|index\s+to\s+(?:consolidated\s+)?financial\s+statements)\b/i.test(`${s.title} ${s.content.slice(0, 180)}`);
+        const isToc = /\b(table\s+of\s+contents|index\s+to\s+(?:consolidated\s+)?financial\s+statements|index\s+for\b)\b/i.test(`${s.title} ${s.content.slice(0, 180)}`);
         const refPenalty = (/^(references|external links|see also|notes|citations)\b/i.test(s.title) || isToc) ? 0.35 : 1;
         const _rel = Number((Math.min(2.2, bodyScore * 0.7 + titleScore * 0.3 + typeBoost + phraseBoost + balanceBoost) * refPenalty).toFixed(4));
         return {
