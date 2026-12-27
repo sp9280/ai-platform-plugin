@@ -404,6 +404,37 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
     });
   }
   if (/\bACL\b/i.test(query) && /\b(conference|proceedings|front\s*matter|anthology)\b/i.test(query)) {
+    try {
+      const r = await fetcher('https://aclanthology.org/venues/acl/', {
+        signal: AbortSignal.timeout(Math.min(timeoutMs, 3500)),
+        headers: { 'user-agent': 'ShipGuardSearch/0.3' },
+      });
+      if (r.ok) {
+        const html = await r.text();
+        const vols = [...html.matchAll(/href=["']?\/volumes\/(20\d{2}\.acl-long)\/?/g)].map((x) => x[1]);
+        if (vols.length > 0) {
+          const latest = vols[0];
+          out.push({
+            url: `https://aclanthology.org/${latest}.0/`,
+            title: `Proceedings of ACL (${latest}) — Front Matter`,
+            summary: `Most recent ACL main conference proceedings front matter (${latest})`,
+            source: 'aclanthology.org',
+            date: null,
+            roles: ['engineering'],
+            intentMatch: true,
+          });
+          out.push({
+            url: `https://aclanthology.org/volumes/${latest}/`,
+            title: `ACL Anthology Volume ${latest}`,
+            summary: `Official ACL main conference proceedings volume ${latest}`,
+            source: 'aclanthology.org',
+            date: null,
+            roles: ['engineering'],
+            intentMatch: true,
+          });
+        }
+      }
+    } catch { /* ignore */ }
     out.push({
       url: 'https://aclanthology.org/venues/acl/',
       title: 'ACL Anthology — Annual Meeting of the Association for Computational Linguistics (ACL)',
@@ -621,6 +652,36 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
                 hh.intentMatch = true;
                 hh.summary = `${hh.summary} (Related to ${topTitle})`.trim();
                 hits.splice(Math.min(1, hits.length), 0, hh);
+              }
+            }
+          }
+          // Also pull person-like WikiLinks directly from section 0 of primaryHit
+          const linksUrl = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(topTitle)}&prop=links&section=0&format=json`;
+          const linksRes = await fetcher(linksUrl, {
+            signal: AbortSignal.timeout(timeoutMs),
+            headers: { 'user-agent': 'ShipGuardSearch/0.3 (https://github.com/sp9280/ai-platform-plugin)' },
+          });
+          if (linksRes.ok) {
+            const linksData = await linksRes.json();
+            const secLinks = (linksData?.parse?.links ?? []).filter((l) => l.ns === 0).map((l) => String(l['*'] ?? ''));
+            const personLike = secLinks.filter((t) =>
+              /^(?:[A-Z]\.\s*){0,2}[A-Z][a-zA-ZÀ-ÿ.-]+(?:\s+(?:[A-Z]\.|de|von|van|la|du|[A-Z][a-zA-ZÀ-ÿ.-]+)){1,2}$/.test(t) &&
+              !/\b(World|War|Prize|Medicine|Physics|Chemistry|Peace|States|University|History|Museum|Tower|Bridge|Observatory|Telescope|River|Columbia|Canada|France|Britain|Kingdom|Red Cross|Allies|United)\b/i.test(t) &&
+              t !== topTitle
+            );
+            for (const pt of personLike.slice(0, 5)) {
+              const u = `https://en.wikipedia.org/wiki/${encodeURIComponent(pt.replace(/ /g, '_'))}`;
+              if (!seen.has(u)) {
+                seen.add(u);
+                hits.splice(Math.min(1, hits.length), 0, {
+                  url: u,
+                  title: pt,
+                  summary: `${pt} (linked from ${topTitle})`,
+                  source: 'en.wikipedia.org',
+                  date: null,
+                  intentMatch: true,
+                  roles: ['general'],
+                });
               }
             }
           }
