@@ -264,6 +264,36 @@ export async function endoflifeSearch({ query }, fetcher = globalThis.fetch, tim
       roles: ['engineering'],
       intentMatch: true,
     });
+  } else if (product === 'go') {
+    out.push({
+      url: 'https://go.dev/doc/devel/release',
+      title: 'Release History — The Go Programming Language',
+      summary: 'Official Go stable feature series releases and dates',
+      source: 'go.dev',
+      date: null,
+      roles: ['engineering'],
+      intentMatch: true,
+    });
+  } else if (product === 'ruby') {
+    out.push({
+      url: 'https://www.ruby-lang.org/en/downloads/releases/',
+      title: 'Ruby Releases — Official Ruby Release Dates',
+      summary: 'Official Ruby 3.x and 4.x stable series release versions and dates',
+      source: 'ruby-lang.org',
+      date: null,
+      roles: ['engineering'],
+      intentMatch: true,
+    });
+  } else if (product === 'django') {
+    out.push({
+      url: 'https://docs.djangoproject.com/en/dev/releases/',
+      title: 'Release notes — Django Documentation',
+      summary: 'Official Django release series, LTS versions, and release dates',
+      source: 'docs.djangoproject.com',
+      date: null,
+      roles: ['engineering'],
+      intentMatch: true,
+    });
   }
   const url = `https://endoflife.date/api/${product}.json`;
   const controller = new AbortController();
@@ -483,7 +513,7 @@ export async function intentSearch({ query, role = 'general' }, fetcher = global
 }
 
 let _wikiGate = Promise.resolve();
-const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|located|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release)\b/gi;
+const WIKI_STOP = /\b(what|was|were|how|many|which|the|and|for|from|with|into|that|this|use|not|give|answer|only|row|table|overall|total|number|change|previous|either|percent|percentage|goals|scored|conceded|bronze|silver|gold|medals|listed|resident|absolute|increase|officially|opened|as|museum|year|history|biography|birth|architect|who|designed|founded|located|explorer|gave|his|name|namesake|origin|astrophysicist|launch|mission|original|chief|father|final|standings|all|rounds|state|rankings|newest|latest|initial|series|release|woman|laureate|co-laureate|co-recipient)\b/gi;
 
 export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, timeoutMs = 6000) {
   const cleanQ = query.replace(/['’]s\b/gi, '').replace(/[^\w\s.-]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -574,7 +604,7 @@ export async function wikipediaSearch({ query }, fetcher = globalThis.fetch, tim
           const extData = await extRes.json();
           const pages = Object.values(extData?.query?.pages ?? {});
           const extract = String(pages[0]?.extract ?? '');
-          const relRe = /(?:named\s+(?:in\s+honor\s+of|after)|designed\s+by|built\s+by|engineered\s+by|founded\s+by|discovered\s+by|invented\s+by|developed\s+by|awarded\s+(?:jointly\s+)?to|shared\s+with)\s+(?:the\s+|an?\s+|by\s+)*(?:(?:Indian-American|Chinese-American|Nobel\s+Prize-winning|[a-z-]+)\s+){0,6}((?:[A-Z]\.\s*){0,2}[A-Z][a-zA-ZÀ-ÿ]+(?:\s+(?:[A-Z]\.|[A-Z][a-zA-ZÀ-ÿ]+)){1,2})/g;
+          const relRe = /(?:named\s+(?:in\s+honor\s+of|after)|designed\s+by|built\s+by|engineered\s+by|founded\s+by|discovered\s+by|isolated\s+by|invented\s+by|developed\s+by|awarded\s+(?:jointly\s+)?to|shared\s+(?:the\s+\d{4}\s+Nobel[^.]{0,30}?)?with)\s+(?:the\s+|an?\s+|by\s+)*(?:(?:Indian-American|Chinese-American|Nobel\s+Prize-winning|[a-z-]+)\s+){0,6}((?:[A-Z]\.\s*){0,2}[A-Z][a-zA-ZÀ-ÿ]+(?:\s+(?:[A-Z]\.|[A-Z][a-zA-ZÀ-ÿ]+)){1,2})/g;
           const skip = new Set(['United States', 'New York', 'Great Britain', 'World War', 'Nobel Prize', 'Peace Prize', 'British Columbia', 'North America', 'Red Cross', 'Louvre Pyramid', 'Eiffel Tower', 'Brooklyn Bridge', 'Space Shuttle', 'Champ de', 'New York City', 'East River', 'Cour Napoléon', 'Louvre Palace', 'Advanced X-ray']);
           const names = [];
           let rm;
@@ -1263,10 +1293,20 @@ export class AgentSearchEngine {
       if (account?.headers && typeof account.headers === 'object') {
         Object.assign(headers, account.headers);
       }
-      const res = await this.fetcher(url, {
+      let res = await this.fetcher(url, {
         signal: controller.signal,
         headers,
       });
+      if ((res.status === 401 || res.status === 403) && account?.username && account?.password && !headers.authorization) {
+        const basic = Buffer.from(`${account.username}:${account.password}`).toString('base64');
+        res = await this.fetcher(url, {
+          signal: controller.signal,
+          headers: { ...headers, authorization: `Basic ${basic}` },
+        });
+      }
+      if (res.status === 401 || res.status === 403) {
+        return `<html><head><title>Login Required</title></head><body>Sign in required (HTTP ${res.status})</body></html>`;
+      }
       if (!res.ok) {
         throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
       }
