@@ -453,7 +453,8 @@ export function sliceHtml(html, options = {}) {
           .split('\n')
           .map((l) => l.replace(/\|/g, ' ').replace(/-/g, '').replace(/\s+/g, ' ').trim())
           .find((l) => l.length >= 4);
-        const preHint = stripTags(body.slice(Math.max(0, bm.start - 600), bm.start))
+        const rawBefore = body.slice(Math.max(0, bm.start - 600), bm.start);
+        const preHint = stripTags(bm.start > 600 ? rawBefore.replace(/^[^<]*>/, '') : rawBefore)
           .split('\n')
           .map((l) => l.trim())
           .filter((l) => l.length >= 4)
