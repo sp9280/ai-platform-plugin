@@ -360,6 +360,7 @@ export function sliceHtml(html, options = {}) {
   const hasPasswordInput = /<input\b[^>]+type=["']password["']/i.test(raw);
   const visibleTokens = estimateTokens(rawVisibleText);
 
+  const bodyText = stripTags(body);
   if (visibleTokens < 160 && JS_SHELL_PATTERNS.some((re) => re.test(raw))) {
     warnings.push({
       code: 'partial',
@@ -367,7 +368,7 @@ export function sliceHtml(html, options = {}) {
     });
   } else if (
     (hasPasswordInput && visibleTokens < 220) ||
-    (visibleTokens < 140 && LOGIN_PATTERNS.some((re) => re.test(rawVisibleText)))
+    (visibleTokens < 60 && LOGIN_PATTERNS.some((re) => re.test(bodyText)))
   ) {
     warnings.push({
       code: 'login_required',
